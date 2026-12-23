@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 100" fill="none">
+  <g transform="rotate(-10 60 50)">
+    <!-- Outer tilted crimson oval film ring -->
+    <ellipse cx="60" cy="50" rx="50" ry="37" fill="#070B16" stroke="#E53232" stroke-width="11"/>
+    <!-- Inner dark gap between outer film strip and play frame -->
+    <ellipse cx="60" cy="50" rx="43" ry="30" fill="#070B16"/>
+    <!-- Curved white film-strip sprocket dashes along outer ring -->
+    <ellipse cx="60" cy="50" rx="50" ry="37" fill="none" stroke="#FFFFFF" stroke-width="3.4" stroke-dasharray="9 11" stroke-linecap="round"/>
+    <!-- Inner tilted rounded-square red screen border -->
+    <rect x="33" y="29" width="54" height="42" rx="10" fill="#070B16" stroke="#E53232" stroke-width="5.5"/>
+    <!-- Center crisp crimson play triangle -->
+    <path d="M51 39.5 L72 50 L51 60.5 Z" fill="#E53232" stroke="#E53232" stroke-width="2.5" stroke-linejoin="round"/>
+  </g>
+</svg>

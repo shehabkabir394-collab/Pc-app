@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="chorkiBg" x1="16" y1="12" x2="112" y2="116" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF294B" />
+      <stop offset="100%" stop-color="#C80E2E" />
+    </linearGradient>
+    <linearGradient id="chorkiBlade" x1="36" y1="24" x2="94" y2="104" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#FFE4E8" />
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#chorkiBg)" />
+  <circle cx="64" cy="64" r="46" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="3" />
+  <!-- Stylized Chorki pinwheel / C-play emblem -->
+  <path
+    d="M64 24C44.1 24 28 40.1 28 60c0 16.3 10.9 30.1 25.8 34.5L64 76.2c-7.5-.8-13.4-7.1-13.4-14.8 0-8.2 6.7-14.9 14.9-14.9 4.5 0 8.6 2 11.3 5.2l16.7-9.6C87.1 31.3 76.3 24 64 24Z"
+    fill="url(#chorkiBlade)"
+  />
+  <path
+    d="M95.6 50.2 76.2 61.4c.5 1.8.8 3.6.8 5.6 0 10.6-8.6 19.2-19.2 19.2-1.8 0-3.6-.3-5.3-.8L43 101.8c6.2 2.7 13.1 4.2 20.4 4.2 22.1 0 40-17.9 40-40 0-5.6-1.2-11-3.3-15.9-.5-1.1-2.8-1-4.5.1Z"
+    fill="#FFFFFF"
+    fill-opacity="0.92"
+  />
+  <polygon points="59,54 77,64 59,74" fill="#FF294B" />
+</svg>

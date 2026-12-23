@@ -1,0 +1,1028 @@
+name: Build Android APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+    inputs:
+      server_url:
+        description: 'Optional hosted MovieStream BD server URL (leave empty to bundle dist/)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    name: Build MovieStream BD APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Verify Android SDK & accept licenses
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "Using Android SDK at: $SDK_DIR"
+          SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          fi
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --legacy-peer-deps || npm install --legacy-peer-deps
+          else
+            npm install --legacy-peer-deps
+          fi
+
+      - name: Type-check & lint (advisory)
+        continue-on-error: true
+        run: npm run lint
+
+      - name: Build web assets
+        env:
+          VITE_APP_BUILD_NUMBER: ${{ github.run_number }}
+          VITE_GA_MEASUREMENT_ID: ${{ vars.GA_MEASUREMENT_ID || secrets.GA_MEASUREMENT_ID || 'G-N432BNLMRL' }}
+          RAW_RELEASE_REPO: ${{ vars.APK_RELEASE_REPO || 'shehabkabir394-collab/moviestreambd-releases' }}
+        run: |
+          CLEAN_REPO=$(printf '%s' "$RAW_RELEASE_REPO" | sed -E 's#^https?://(www\.)?github\.com/##I; s#\.git$##I; s#^/+|/+$##g')
+          echo "Using VITE_GITHUB_REPO=$CLEAN_REPO"
+          VITE_GITHUB_REPO="$CLEAN_REPO" npm run build
+
+      - name: Install Capacitor (ephemeral in CI)
+        run: npm install --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/app@7
+
+      - name: Configure Capacitor
+        env:
+          INPUT_SERVER_URL: ${{ github.event.inputs.server_url }}
+          VAR_SERVER_URL: ${{ vars.APP_SERVER_URL }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const serverUrl = (process.env.INPUT_SERVER_URL || process.env.VAR_SERVER_URL || "").trim().replace(/\/+$/, "");
+            const config = {
+              appId: "com.moviestreambd.app",
+              appName: "MovieStream BD",
+              webDir: "dist",
+              server: serverUrl
+                ? { url: serverUrl, cleartext: true, androidScheme: "https", allowNavigation: ["127.0.0.1"] }
+                : { androidScheme: "https", cleartext: true, allowNavigation: ["127.0.0.1"] },
+              android: {
+                allowMixedContent: true,
+                backgroundColor: "#050711"
+              }
+            };
+            fs.writeFileSync("capacitor.config.json", JSON.stringify(config, null, 2) + "\n");
+            console.log("Generated capacitor.config.json (serverUrl=" + (serverUrl || "bundled-dist") + ")");
+          '
+
+      - name: Generate Android project
+        env:
+          CI: 'true'
+        run: |
+          rm -rf android
+          npx cap add android
+          npx cap sync android
+          echo "sdk.dir=$ANDROID_HOME" > android/local.properties
+
+      - name: Configure Android manifest, version & app icon
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const runNum = Math.max(1, Number(process.env.RUN_NUMBER || 1));
+
+            const gradlePath = "android/app/build.gradle";
+            let gradle = fs.readFileSync(gradlePath, "utf8");
+            gradle = gradle.replace(/versionCode\s+\d+/, "versionCode " + runNum);
+            gradle = gradle.replace(/versionName\s+"[^"]+"/, "versionName \"1.0." + runNum + "\"");
+            gradle = gradle.replace(/minifyEnabled\s+false/, "minifyEnabled true\n            shrinkResources true");
+            fs.writeFileSync(gradlePath, gradle);
+
+            const manifestPath = "android/app/src/main/AndroidManifest.xml";
+            let manifest = fs.readFileSync(manifestPath, "utf8");
+            if (!manifest.includes("android.permission.INTERNET")) {
+              manifest = manifest.replace(
+                "<application",
+                "    <uses-permission android:name=\"android.permission.INTERNET\" />\n\n    <application"
+              );
+            }
+            if (!manifest.includes("WRITE_EXTERNAL_STORAGE")) {
+              manifest = manifest.replace(
+                "<application",
+                "    <uses-permission android:name=\"android.permission.WRITE_EXTERNAL_STORAGE\" android:maxSdkVersion=\"28\" />\n\n    <application"
+              );
+            }
+            if (!manifest.includes("REQUEST_INSTALL_PACKAGES")) {
+              manifest = manifest.replace(
+                "<application",
+                "    <uses-permission android:name=\"android.permission.REQUEST_INSTALL_PACKAGES\" />\n\n    <application"
+              );
+            }
+            if (!manifest.includes("android:usesCleartextTraffic")) {
+              manifest = manifest.replace(
+                "<application",
+                "<application\n        android:usesCleartextTraffic=\"true\""
+              );
+            }
+            fs.writeFileSync(manifestPath, manifest);
+
+            const filePathsXml = "android/app/src/main/res/xml/file_paths.xml";
+            const xmlDir = "android/app/src/main/res/xml";
+            fs.mkdirSync(xmlDir, { recursive: true });
+            if (fs.existsSync(filePathsXml)) {
+              let fp = fs.readFileSync(filePathsXml, "utf8");
+              const additions = [];
+              if (!fp.includes("external-files-path")) {
+                additions.push("    <external-files-path name=\"msbd_external_files\" path=\".\" />");
+              }
+              if (!fp.includes("cache-path")) {
+                additions.push("    <cache-path name=\"msbd_cache\" path=\".\" />");
+              }
+              if (!fp.includes("files-path")) {
+                additions.push("    <files-path name=\"msbd_files\" path=\".\" />");
+              }
+              if (additions.length > 0) {
+                fp = fp.replace("</paths>", additions.join("\n") + "\n</paths>");
+                fs.writeFileSync(filePathsXml, fp);
+              }
+            } else {
+              fs.writeFileSync(
+                filePathsXml,
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<paths xmlns:android=\"http://schemas.android.com/apk/res/android\">\n    <external-files-path name=\"msbd_external_files\" path=\".\" />\n    <cache-path name=\"msbd_cache\" path=\".\" />\n    <files-path name=\"msbd_files\" path=\".\" />\n    <external-path name=\"msbd_external\" path=\".\" />\n</paths>\n"
+              );
+            }
+
+            const proguardPath = "android/app/proguard-rules.pro";
+            if (fs.existsSync(proguardPath)) {
+              let pg = fs.readFileSync(proguardPath, "utf8");
+              if (!pg.includes("com.moviestreambd.app")) {
+                pg += "\n-keep class com.moviestreambd.app.** { *; }\n";
+              }
+              if (!pg.includes("JavascriptInterface")) {
+                pg += "-keepattributes *Annotation*,JavascriptInterface\n-keepclassmembers class * {\n    @android.webkit.JavascriptInterface <methods>;\n}\n";
+              }
+              fs.writeFileSync(proguardPath, pg);
+            }
+
+            const stylesPath = "android/app/src/main/res/values/styles.xml";
+            if (fs.existsSync(stylesPath)) {
+              let styles = fs.readFileSync(stylesPath, "utf8");
+              if (!styles.includes("xmlns:tools=")) {
+                styles = styles.replace(
+                  "<resources>",
+                  "<resources xmlns:tools=\"http://schemas.android.com/tools\">"
+                );
+              }
+              if (!styles.includes("windowOptOutEdgeToEdgeEnforcement")) {
+                styles = styles.replace(
+                  /(<style name="AppTheme\.NoActionBar"[^>]*>)/,
+                  "$1\n        <item name=\"android:statusBarColor\">#050711</item>\n        <item name=\"android:navigationBarColor\">#050711</item>\n        <item name=\"android:windowLightStatusBar\">false</item>\n        <item name=\"android:windowOptOutEdgeToEdgeEnforcement\" tools:targetApi=\"35\">true</item>"
+                );
+                fs.writeFileSync(stylesPath, styles);
+              }
+            }
+          '
+          cat <<'JAVA_EOF' > android/app/src/main/java/com/moviestreambd/app/LocalMediaProxy.java
+          package com.moviestreambd.app;
+
+          import java.io.BufferedInputStream;
+          import java.io.BufferedReader;
+          import java.io.ByteArrayOutputStream;
+          import java.io.IOException;
+          import java.io.InputStream;
+          import java.io.InputStreamReader;
+          import java.io.OutputStream;
+          import java.net.HttpURLConnection;
+          import java.net.InetAddress;
+          import java.net.ServerSocket;
+          import java.net.Socket;
+          import java.net.URI;
+          import java.net.URLDecoder;
+          import java.net.URLEncoder;
+          import java.nio.charset.StandardCharsets;
+          import java.util.Locale;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+          import java.util.regex.Matcher;
+          import java.util.regex.Pattern;
+
+          public final class LocalMediaProxy {
+              public static final int PORT = 47821;
+              public static final String MOBILE_UA =
+                  "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+
+              private static volatile boolean started = false;
+              private static final ExecutorService POOL = Executors.newCachedThreadPool();
+              private static final Pattern URI_ATTR = Pattern.compile("URI=\"([^\"]+)\"");
+              private static final int MAX_REDIRECTS = 5;
+
+              private static final class UpstreamResult {
+                  final HttpURLConnection conn;
+                  final String finalUrl;
+
+                  UpstreamResult(HttpURLConnection conn, String finalUrl) {
+                      this.conn = conn;
+                      this.finalUrl = finalUrl;
+                  }
+              }
+
+              private LocalMediaProxy() {}
+
+              public static synchronized void start() {
+                  if (started) return;
+                  started = true;
+                  Thread serverThread = new Thread(() -> {
+                      try (ServerSocket server = new ServerSocket(PORT, 64, InetAddress.getByName("127.0.0.1"))) {
+                          while (!Thread.currentThread().isInterrupted()) {
+                              final Socket sock = server.accept();
+                              POOL.execute(() -> handleClient(sock));
+                          }
+                      } catch (IOException ignored) {
+                          started = false;
+                      }
+                  }, "LocalMediaProxy");
+                  serverThread.setDaemon(true);
+                  serverThread.start();
+              }
+
+              public static String refererForHost(String host) {
+                  String h = host == null ? "" : host.toLowerCase(Locale.US);
+                  if (h.endsWith("aisports.mobi") || h.endsWith("aisports.cc")) return "https://aisports.mobi/";
+                  if (h.endsWith("moviestreambd.fun")) return "https://moviestreambd.fun/";
+                  return "https://movie-box.co/";
+              }
+
+              public static String extractQueryParam(String target, String key) {
+                  if (target == null) return null;
+                  int q = target.indexOf('?');
+                  if (q < 0) return null;
+                  for (String pair : target.substring(q + 1).split("&")) {
+                      int eq = pair.indexOf('=');
+                      if (eq > 0 && pair.substring(0, eq).equals(key)) {
+                          try {
+                              return URLDecoder.decode(pair.substring(eq + 1), "UTF-8");
+                          } catch (Exception ignored) {
+                              return null;
+                          }
+                      }
+                  }
+                  return null;
+              }
+
+              private static long parseContentLength(String header) {
+                  if (header == null) return -1L;
+                  try {
+                      return Long.parseLong(header.trim());
+                  } catch (NumberFormatException ignored) {
+                      return -1L;
+                  }
+              }
+
+              private static String resolveUrl(URI baseUri, String ref) {
+                  try {
+                      return baseUri.resolve(ref).toString();
+                  } catch (Exception ignored) {
+                      return ref;
+                  }
+              }
+
+              private static boolean isBlockedHost(String host) {
+                  if (host == null || host.isEmpty()) return true;
+                  String h = host.toLowerCase(Locale.US);
+                  return "localhost".equals(h)
+                      || "127.0.0.1".equals(h)
+                      || "::1".equals(h)
+                      || h.startsWith("10.")
+                      || h.startsWith("192.168.");
+              }
+
+              private static void handleClient(Socket sock) {
+                  try {
+                      sock.setSoTimeout(45000);
+                      BufferedReader reader = new BufferedReader(
+                          new InputStreamReader(sock.getInputStream(), StandardCharsets.ISO_8859_1)
+                      );
+                      String requestLine = reader.readLine();
+                      if (requestLine == null || requestLine.isEmpty()) return;
+
+                      String rangeHeader = null;
+                      String line;
+                      while ((line = reader.readLine()) != null && !line.isEmpty()) {
+                          if (line.regionMatches(true, 0, "Range:", 0, 6)) {
+                              rangeHeader = line.substring(6).trim();
+                          }
+                      }
+
+                      String[] parts = requestLine.split(" ");
+                      if (parts.length < 2) return;
+                      String method = parts[0].toUpperCase(Locale.US);
+                      String target = parts[1];
+                      OutputStream out = sock.getOutputStream();
+
+                      if ("OPTIONS".equals(method)) {
+                          sendSimple(out, "204 No Content", "text/plain", new byte[0]);
+                          return;
+                      }
+                      if (target.startsWith("/ping")) {
+                          sendSimple(out, "200 OK", "text/plain", "ok".getBytes(StandardCharsets.UTF_8));
+                          return;
+                      }
+
+                      String rawUrl = extractQueryParam(target, "u");
+                      if (rawUrl == null || (!rawUrl.startsWith("https://") && !rawUrl.startsWith("http://"))) {
+                          sendSimple(out, "400 Bad Request", "text/plain", "Invalid url".getBytes(StandardCharsets.UTF_8));
+                          return;
+                      }
+                      URI parsedUri = URI.create(rawUrl);
+                      String host = parsedUri.getHost() == null ? "" : parsedUri.getHost().toLowerCase(Locale.US);
+                      if (isBlockedHost(host)) {
+                          sendSimple(out, "403 Forbidden", "text/plain", "Blocked".getBytes(StandardCharsets.UTF_8));
+                          return;
+                      }
+
+                      if (target.startsWith("/hls")) {
+                          serveHlsPlaylist(out, rawUrl);
+                      } else if (target.startsWith("/proxy")) {
+                          String dl = extractQueryParam(target, "dl");
+                          String dlName = extractQueryParam(target, "filename");
+                          serveStreamProxy(out, "HEAD".equals(method) ? "HEAD" : "GET", rawUrl, rangeHeader, "1".equals(dl), dlName);
+                      } else {
+                          sendSimple(out, "404 Not Found", "text/plain", "Not Found".getBytes(StandardCharsets.UTF_8));
+                      }
+                  } catch (Exception ignored) {
+                  } finally {
+                      try { sock.close(); } catch (IOException ignored) {}
+                  }
+              }
+
+              private static UpstreamResult openUpstream(String rawUrl, String method, String range) throws IOException {
+                  String currentUrl = rawUrl;
+                  String currentMethod = method;
+                  for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
+                      URI u = URI.create(currentUrl);
+                      String host = u.getHost() == null ? "" : u.getHost().toLowerCase(Locale.US);
+                      if (isBlockedHost(host)) {
+                          throw new IOException("Blocked redirect host");
+                      }
+                      HttpURLConnection conn = (HttpURLConnection) u.toURL().openConnection();
+                      conn.setRequestMethod(currentMethod);
+                      conn.setInstanceFollowRedirects(false);
+                      conn.setUseCaches(false);
+                      conn.setConnectTimeout(15000);
+                      conn.setReadTimeout(40000);
+                      boolean isSports = host.endsWith("aisports.mobi") || host.endsWith("aisports.cc");
+                      conn.setRequestProperty("User-Agent", MOBILE_UA);
+                      conn.setRequestProperty("Referer", refererForHost(host));
+                      if (isSports) conn.setRequestProperty("Origin", "https://aisports.mobi");
+                      if (range != null && !range.isEmpty()) conn.setRequestProperty("Range", range);
+
+                      int code = conn.getResponseCode();
+                      if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                          String loc = conn.getHeaderField("Location");
+                          conn.disconnect();
+                          if (loc == null || loc.trim().isEmpty()) {
+                              throw new IOException("Redirect without Location");
+                          }
+                          currentUrl = resolveUrl(u, loc.trim());
+                          if (code == 303 && !"HEAD".equals(currentMethod)) {
+                              currentMethod = "GET";
+                          }
+                          continue;
+                      }
+                      return new UpstreamResult(conn, currentUrl);
+                  }
+                  throw new IOException("Too many redirects");
+              }
+
+              private static void serveHlsPlaylist(OutputStream out, String rawUrl) throws IOException {
+                  UpstreamResult up = openUpstream(rawUrl, "GET", null);
+                  HttpURLConnection conn = up.conn;
+                  try {
+                      int code = conn.getResponseCode();
+                      if (code < 200 || code >= 300) {
+                          sendSimple(out, code + " Error", "text/plain", new byte[0]);
+                          return;
+                      }
+                      ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                      try (InputStream in = conn.getInputStream()) {
+                          byte[] chunk = new byte[8192];
+                          int n;
+                          while ((n = in.read(chunk)) != -1) buf.write(chunk, 0, n);
+                      }
+                      String text = buf.toString("UTF-8");
+                      if (text.startsWith("\uFEFF")) text = text.substring(1);
+                      URI baseUri = URI.create(up.finalUrl);
+                      StringBuilder rewritten = new StringBuilder(text.length() * 2);
+                      boolean prevWasStreamInf = false;
+                      boolean prevWasInf = false;
+                      for (String line : text.split("\\r?\\n")) {
+                          String t = line.trim();
+                          if (t.isEmpty()) {
+                              rewritten.append('\n');
+                          } else if (t.startsWith("#")) {
+                              prevWasStreamInf = t.startsWith("#EXT-X-STREAM-INF:");
+                              prevWasInf = t.startsWith("#EXTINF:");
+                              boolean isKeyOrMap = t.startsWith("#EXT-X-KEY:") || t.startsWith("#EXT-X-MAP:");
+                              boolean isMedia = t.startsWith("#EXT-X-MEDIA:");
+                              Matcher m = URI_ATTR.matcher(line);
+                              StringBuffer sb = new StringBuffer();
+                              while (m.find()) {
+                                  String abs = resolveUrl(baseUri, m.group(1));
+                                  boolean asHls = !isKeyOrMap && (abs.toLowerCase(Locale.US).contains(".m3u8") || isMedia);
+                                  String route = asHls ? "/hls?u=" : "/proxy?u=";
+                                  String wrapped = "http://127.0.0.1:" + PORT + route + URLEncoder.encode(abs, "UTF-8");
+                                  m.appendReplacement(sb, Matcher.quoteReplacement("URI=\"" + wrapped + "\""));
+                              }
+                              m.appendTail(sb);
+                              rewritten.append(sb).append('\n');
+                          } else {
+                              String abs = resolveUrl(baseUri, t);
+                              boolean isPlaylistUri = prevWasStreamInf || (!prevWasInf && abs.toLowerCase(Locale.US).contains(".m3u8"));
+                              prevWasStreamInf = false;
+                              prevWasInf = false;
+                              String route = isPlaylistUri ? "/hls?u=" : "/proxy?u=";
+                              rewritten.append("http://127.0.0.1:").append(PORT).append(route)
+                                  .append(URLEncoder.encode(abs, "UTF-8")).append('\n');
+                          }
+                      }
+                      sendSimple(out, "200 OK", "application/vnd.apple.mpegurl", rewritten.toString().getBytes(StandardCharsets.UTF_8));
+                  } finally {
+                      conn.disconnect();
+                  }
+              }
+
+              private static void serveStreamProxy(
+                  OutputStream out,
+                  String method,
+                  String rawUrl,
+                  String range,
+                  boolean asAttachment,
+                  String dlName
+              ) throws IOException {
+                  UpstreamResult up = openUpstream(rawUrl, method, range);
+                  HttpURLConnection conn = up.conn;
+                  try {
+                      int code = conn.getResponseCode();
+                      String reason = conn.getResponseMessage();
+                      if (reason == null || reason.isEmpty()) {
+                          reason = code == 206 ? "Partial Content" : code == 200 ? "OK" : "Error";
+                      }
+                      String cType = conn.getContentType() != null ? conn.getContentType() : "application/octet-stream";
+                      String cRange = conn.getHeaderField("Content-Range");
+                      long cLen = parseContentLength(conn.getHeaderField("Content-Length"));
+
+                      StringBuilder hdr = new StringBuilder();
+                      hdr.append("HTTP/1.1 ").append(code).append(' ').append(reason).append("\r\n");
+                      hdr.append("Content-Type: ").append(cType).append("\r\n");
+                      hdr.append("Accept-Ranges: bytes\r\n");
+                      hdr.append("Access-Control-Allow-Origin: *\r\n");
+                      hdr.append("Access-Control-Allow-Headers: *\r\n");
+                      hdr.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n");
+                      hdr.append("Access-Control-Allow-Private-Network: true\r\n");
+                      hdr.append("Access-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges, Content-Type, Content-Disposition\r\n");
+                      if (asAttachment) {
+                          String cleanName = (dlName != null && !dlName.trim().isEmpty() ? dlName : "MovieStreamBD-video.mp4")
+                              .replaceAll("[\"\\r\\n/\\\\<>:|?*]+", " ")
+                              .trim();
+                          if (cleanName.isEmpty()) cleanName = "MovieStreamBD-video.mp4";
+                          hdr.append("Content-Disposition: attachment; filename=\"").append(cleanName).append("\"\r\n");
+                      }
+                      if (cLen >= 0) hdr.append("Content-Length: ").append(cLen).append("\r\n");
+                      if (cRange != null) hdr.append("Content-Range: ").append(cRange).append("\r\n");
+                      hdr.append("Connection: close\r\n\r\n");
+                      out.write(hdr.toString().getBytes(StandardCharsets.ISO_8859_1));
+
+                      if (!"HEAD".equals(method)) {
+                          InputStream stream = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+                          if (stream != null) {
+                              try (BufferedInputStream in = new BufferedInputStream(stream, 65536)) {
+                                  byte[] buffer = new byte[65536];
+                                  int n;
+                                  while ((n = in.read(buffer)) != -1) {
+                                      out.write(buffer, 0, n);
+                                  }
+                              }
+                          }
+                      }
+                      out.flush();
+                  } finally {
+                      conn.disconnect();
+                  }
+              }
+
+              private static void sendSimple(OutputStream out, String status, String cType, byte[] body) throws IOException {
+                  StringBuilder hdr = new StringBuilder();
+                  hdr.append("HTTP/1.1 ").append(status).append("\r\n");
+                  hdr.append("Content-Type: ").append(cType).append("\r\n");
+                  hdr.append("Content-Length: ").append(body.length).append("\r\n");
+                  hdr.append("Access-Control-Allow-Origin: *\r\n");
+                  hdr.append("Access-Control-Allow-Headers: *\r\n");
+                  hdr.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n");
+                  hdr.append("Access-Control-Allow-Private-Network: true\r\n");
+                  hdr.append("Access-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges, Content-Type, Content-Disposition\r\n");
+                  hdr.append("Connection: close\r\n\r\n");
+                  out.write(hdr.toString().getBytes(StandardCharsets.ISO_8859_1));
+                  if (body.length > 0) out.write(body);
+                  out.flush();
+              }
+          }
+          JAVA_EOF
+          cat <<'JAVA_EOF' > android/app/src/main/java/com/moviestreambd/app/MainActivity.java
+          package com.moviestreambd.app;
+
+          import android.app.DownloadManager;
+          import android.content.ClipData;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.os.Environment;
+          import android.provider.Settings;
+          import android.webkit.CookieManager;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.URLUtil;
+          import android.webkit.WebView;
+          import android.widget.Toast;
+          import androidx.core.content.FileProvider;
+          import com.getcapacitor.BridgeActivity;
+          import java.io.File;
+          import java.io.FileInputStream;
+          import java.io.FileOutputStream;
+          import java.io.InputStream;
+          import java.net.HttpURLConnection;
+          import java.net.URI;
+          import java.util.Locale;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+          import org.json.JSONObject;
+
+          public class MainActivity extends BridgeActivity {
+              private static final ExecutorService UPDATE_EXECUTOR = Executors.newSingleThreadExecutor();
+              private volatile boolean isDownloadingUpdate = false;
+              private volatile File pendingInstallApk = null;
+              private WebView appWebView = null;
+
+              private boolean canInstallPackagesCompat() {
+                  if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true;
+                  try {
+                      return getPackageManager().canRequestPackageInstalls();
+                  } catch (Exception ignored) {
+                      return true;
+                  }
+              }
+
+              private void emitUpdateEvent(String state, int progress, long downloadedBytes, long totalBytes, String message) {
+                  WebView wv = this.appWebView;
+                  if (wv == null) return;
+                  try {
+                      JSONObject payload = new JSONObject();
+                      payload.put("state", state);
+                      if (progress >= 0) payload.put("progress", progress);
+                      if (downloadedBytes >= 0) payload.put("downloadedBytes", downloadedBytes);
+                      if (totalBytes >= 0) payload.put("totalBytes", totalBytes);
+                      if (message != null && !message.isEmpty()) payload.put("message", message);
+                      final String js = "window.dispatchEvent(new CustomEvent('msbd-apk-update',{detail:" + payload.toString() + "}));";
+                      wv.post(() -> {
+                          try {
+                              wv.evaluateJavascript(js, null);
+                          } catch (Exception ignored) {}
+                      });
+                  } catch (Exception ignored) {}
+              }
+
+              private void openInstallPermissionSettingsCompat() {
+                  if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+                  try {
+                      Intent intent = new Intent(
+                          Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                          Uri.parse("package:" + getPackageName())
+                      );
+                      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                      startActivity(intent);
+                  } catch (Exception ignored) {}
+              }
+
+              private boolean launchApkInstaller(File apkFile) {
+                  if (apkFile == null || !apkFile.exists() || apkFile.length() < 65536L) return false;
+                  if (!canInstallPackagesCompat()) {
+                      pendingInstallApk = apkFile;
+                      emitUpdateEvent("needs_permission", 100, apkFile.length(), apkFile.length(), "");
+                      openInstallPermissionSettingsCompat();
+                      return false;
+                  }
+                  pendingInstallApk = null;
+                  try {
+                      Uri contentUri = FileProvider.getUriForFile(
+                          this,
+                          getPackageName() + ".fileprovider",
+                          apkFile
+                      );
+                      Intent installIntent = new Intent(Intent.ACTION_VIEW);
+                      installIntent.setDataAndType(contentUri, "application/vnd.android.package-archive");
+                      installIntent.setClipData(ClipData.newRawUri("", contentUri));
+                      installIntent.addFlags(
+                          Intent.FLAG_GRANT_READ_URI_PERMISSION |
+                          Intent.FLAG_ACTIVITY_NEW_TASK |
+                          Intent.FLAG_ACTIVITY_CLEAR_TOP
+                      );
+                      try {
+                          startActivity(installIntent);
+                      } catch (Exception firstErr) {
+                          Intent fallbackIntent = new Intent(Intent.ACTION_INSTALL_PACKAGE);
+                          fallbackIntent.setData(contentUri);
+                          fallbackIntent.setClipData(ClipData.newRawUri("", contentUri));
+                          fallbackIntent.putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true);
+                          fallbackIntent.addFlags(
+                              Intent.FLAG_GRANT_READ_URI_PERMISSION |
+                              Intent.FLAG_ACTIVITY_NEW_TASK |
+                              Intent.FLAG_ACTIVITY_CLEAR_TOP
+                          );
+                          startActivity(fallbackIntent);
+                      }
+                      emitUpdateEvent("installing", 100, apkFile.length(), apkFile.length(), "");
+                      return true;
+                  } catch (Exception e) {
+                      emitUpdateEvent("error", 0, -1, -1, "Installer launch failed: " + e.getMessage());
+                      return false;
+                  }
+              }
+
+              private File getUpdateTargetFile() {
+                  File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                  if (dir == null) dir = getCacheDir();
+                  if (!dir.exists()) dir.mkdirs();
+                  return new File(dir, "MovieStreamBD-update.apk");
+              }
+
+              private final class InAppUpdaterBridge {
+                  @JavascriptInterface
+                  public boolean isSupported() {
+                      return true;
+                  }
+
+                  @JavascriptInterface
+                  public boolean canRequestPackageInstalls() {
+                      return canInstallPackagesCompat();
+                  }
+
+                  @JavascriptInterface
+                  public boolean openInstallPermissionSettings() {
+                      runOnUiThread(() -> openInstallPermissionSettingsCompat());
+                      return true;
+                  }
+
+                  @JavascriptInterface
+                  public boolean retryInstallDownloadedApk() {
+                      File target = pendingInstallApk != null ? pendingInstallApk : getUpdateTargetFile();
+                      if (target == null || !target.exists()) return false;
+                      runOnUiThread(() -> launchApkInstaller(target));
+                      return true;
+                  }
+
+                  @JavascriptInterface
+                  public boolean startInAppUpdate(String apkUrl, String versionTag) {
+                      if (apkUrl == null || !apkUrl.startsWith("https://")) {
+                          emitUpdateEvent("error", 0, -1, -1, "Invalid APK download URL");
+                          return false;
+                      }
+                      if (isDownloadingUpdate) return true;
+                      isDownloadingUpdate = true;
+                      emitUpdateEvent("downloading", 0, 0, 0, "");
+
+                      UPDATE_EXECUTOR.execute(() -> {
+                          HttpURLConnection conn = null;
+                          File partFile = null;
+                          try {
+                              String currentUrl = apkUrl.trim();
+                              for (int hop = 0; hop < 8; hop++) {
+                                  HttpURLConnection next = (HttpURLConnection) URI.create(currentUrl).toURL().openConnection();
+                                  next.setRequestMethod("GET");
+                                  next.setInstanceFollowRedirects(false);
+                                  next.setConnectTimeout(15000);
+                                  next.setReadTimeout(45000);
+                                  next.setRequestProperty("User-Agent", LocalMediaProxy.MOBILE_UA);
+                                  int code = next.getResponseCode();
+                                  if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                                      String loc = next.getHeaderField("Location");
+                                      next.disconnect();
+                                      if (loc == null || loc.trim().isEmpty()) {
+                                          throw new RuntimeException("Redirect missing location");
+                                      }
+                                      currentUrl = URI.create(currentUrl).resolve(loc.trim()).toString();
+                                      continue;
+                                  }
+                                  conn = next;
+                                  break;
+                              }
+                              if (conn == null) throw new RuntimeException("Too many redirects");
+                              int code = conn.getResponseCode();
+                              if (code < 200 || code >= 300) {
+                                  throw new RuntimeException("HTTP " + code);
+                              }
+
+                              long totalBytes = conn.getContentLengthLong();
+                              File destFile = getUpdateTargetFile();
+                              partFile = new File(destFile.getParentFile(), "MovieStreamBD-update.apk.part");
+                              if (partFile.exists()) partFile.delete();
+
+                              long downloaded = 0L;
+                              long lastEmitAt = 0L;
+                              try (InputStream in = conn.getInputStream(); FileOutputStream out = new FileOutputStream(partFile)) {
+                                  byte[] buf = new byte[32768];
+                                  int n;
+                                  while ((n = in.read(buf)) != -1) {
+                                      out.write(buf, 0, n);
+                                      downloaded += n;
+                                      long now = System.currentTimeMillis();
+                                      if (now - lastEmitAt >= 120L) {
+                                          lastEmitAt = now;
+                                          int pct = totalBytes > 0 ? (int) Math.min(99L, (downloaded * 100L) / totalBytes) : 0;
+                                          emitUpdateEvent("downloading", pct, downloaded, totalBytes, "");
+                                      }
+                                  }
+                                  out.flush();
+                              }
+
+                              emitUpdateEvent("verifying", 100, downloaded, totalBytes, "");
+                              if (partFile.length() < 65536L) {
+                                  throw new RuntimeException("Downloaded APK is incomplete");
+                              }
+                              byte[] sig = new byte[2];
+                              try (FileInputStream fis = new FileInputStream(partFile)) {
+                                  if (fis.read(sig) != 2 || sig[0] != 'P' || sig[1] != 'K') {
+                                      throw new RuntimeException("Invalid APK archive");
+                                  }
+                              }
+                              if (destFile.exists()) destFile.delete();
+                              if (!partFile.renameTo(destFile)) {
+                                  try (FileInputStream inCopy = new FileInputStream(partFile);
+                                       FileOutputStream outCopy = new FileOutputStream(destFile)) {
+                                      byte[] copyBuf = new byte[32768];
+                                      int cn;
+                                      while ((cn = inCopy.read(copyBuf)) != -1) {
+                                          outCopy.write(copyBuf, 0, cn);
+                                      }
+                                      outCopy.flush();
+                                  }
+                                  partFile.delete();
+                              }
+                              if (!destFile.exists() || destFile.length() < 65536L) {
+                                  throw new RuntimeException("Could not save APK file");
+                              }
+                              runOnUiThread(() -> launchApkInstaller(destFile));
+                          } catch (Exception e) {
+                              if (partFile != null && partFile.exists()) partFile.delete();
+                              emitUpdateEvent("error", 0, -1, -1, e.getMessage() != null ? e.getMessage() : "Download failed");
+                          } finally {
+                              if (conn != null) conn.disconnect();
+                              isDownloadingUpdate = false;
+                          }
+                      });
+                      return true;
+                  }
+              }
+
+              @Override
+              public void onResume() {
+                  super.onResume();
+                  File pending = pendingInstallApk;
+                  if (pending != null && pending.exists() && canInstallPackagesCompat()) {
+                      pendingInstallApk = null;
+                      launchApkInstaller(pending);
+                  }
+              }
+
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  LocalMediaProxy.start();
+                  super.onCreate(savedInstanceState);
+
+                  if (this.bridge == null) return;
+                  WebView webView = this.bridge.getWebView();
+                  if (webView == null) return;
+                  this.appWebView = webView;
+
+                  try {
+                      webView.getSettings().setMediaPlaybackRequiresUserGesture(false);
+                  } catch (Exception ignored) {}
+
+                  try {
+                      webView.addJavascriptInterface(new InAppUpdaterBridge(), "MovieStreamUpdater");
+                  } catch (Exception ignored) {}
+
+                  webView.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
+                      if (url == null || url.isEmpty()) return;
+                      String downloadUrl = url;
+                      String explicitName = null;
+
+                      if (url.startsWith("http://127.0.0.1:" + LocalMediaProxy.PORT + "/proxy")) {
+                          String unwrapped = LocalMediaProxy.extractQueryParam(url, "u");
+                          if (unwrapped != null && (unwrapped.startsWith("https://") || unwrapped.startsWith("http://"))) {
+                              downloadUrl = unwrapped;
+                          }
+                          explicitName = LocalMediaProxy.extractQueryParam(url, "filename");
+                      }
+
+                      String guessedName = (explicitName != null && !explicitName.trim().isEmpty())
+                          ? explicitName.trim()
+                          : URLUtil.guessFileName(downloadUrl, contentDisposition, mimetype);
+                      if (guessedName == null || guessedName.trim().isEmpty()) {
+                          guessedName = "MovieStreamBD-video.mp4";
+                      }
+                      String safeName = guessedName.replaceAll("[<>:\"/\\\\|?*\\r\\n]+", " ").trim();
+                      if (safeName.isEmpty()) safeName = "MovieStreamBD-video.mp4";
+
+                      try {
+                          Uri uri = Uri.parse(downloadUrl);
+                          DownloadManager.Request req = new DownloadManager.Request(uri);
+                          req.setTitle(safeName);
+                          req.setDescription("MovieStream BD");
+                          if (mimetype != null && !mimetype.isEmpty() && !"application/octet-stream".equalsIgnoreCase(mimetype)) {
+                              req.setMimeType(mimetype);
+                          } else if (safeName.toLowerCase(Locale.US).endsWith(".mp4")) {
+                              req.setMimeType("video/mp4");
+                          }
+                          req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                          req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, safeName);
+                          req.addRequestHeader("User-Agent", (userAgent != null && !userAgent.isEmpty()) ? userAgent : LocalMediaProxy.MOBILE_UA);
+
+                          String host = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.US) : "";
+                          req.addRequestHeader("Referer", LocalMediaProxy.refererForHost(host));
+                          String cookies = CookieManager.getInstance().getCookie(downloadUrl);
+                          if (cookies != null && !cookies.isEmpty()) {
+                              req.addRequestHeader("Cookie", cookies);
+                          }
+
+                          DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+                          if (dm != null) {
+                              dm.enqueue(req);
+                              Toast.makeText(this, "Downloading: " + safeName, Toast.LENGTH_SHORT).show();
+                              return;
+                          }
+                      } catch (Exception ignored) {}
+
+                      try {
+                          Intent viewIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl));
+                          startActivity(viewIntent);
+                      } catch (Exception ignored) {}
+                  });
+              }
+          }
+          JAVA_EOF
+          if [ -f public/images/pwa-192x192.png ]; then
+            rm -rf android/app/src/main/res/mipmap-anydpi-v26
+            for dir in android/app/src/main/res/mipmap-mdpi android/app/src/main/res/mipmap-hdpi android/app/src/main/res/mipmap-xhdpi android/app/src/main/res/mipmap-xxhdpi android/app/src/main/res/mipmap-xxxhdpi; do
+              if [ -d "$dir" ]; then
+                rm -f "$dir"/ic_launcher*.webp "$dir"/ic_launcher*.png
+                cp public/images/pwa-192x192.png "$dir/ic_launcher.png"
+                cp public/images/pwa-192x192.png "$dir/ic_launcher_round.png"
+                cp public/images/pwa-192x192.png "$dir/ic_launcher_foreground.png"
+              fi
+            done
+          fi
+
+      - name: Cache persistent debug keystore (for in-place APK updates)
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: moviestreambd-debug-keystore-v1
+          restore-keys: |
+            moviestreambd-debug-keystore-
+
+      - name: Prepare signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
+            echo "Using release signing keystore from GitHub Secrets"
+            printf '%s' "$KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > android/app/release.keystore
+            node -e '
+              const fs = require("fs");
+              const gradlePath = "android/app/build.gradle";
+              let g = fs.readFileSync(gradlePath, "utf8");
+              const signingBlock = [
+                "signingConfigs {",
+                "        release {",
+                "            storeFile file(\"release.keystore\")",
+                "            storePassword System.getenv(\"KEYSTORE_PASS\")",
+                "            keyAlias System.getenv(\"KEY_ALIAS\")",
+                "            keyPassword System.getenv(\"KEY_PASS\")",
+                "        }",
+                "    }",
+                "    buildTypes {",
+                "        release {",
+                "            signingConfig signingConfigs.release"
+              ].join("\n");
+              g = g.replace(/buildTypes\s*\{\s*release\s*\{/, signingBlock);
+              fs.writeFileSync(gradlePath, g);
+            '
+            echo "APK_BUILD_MODE=release" >> "$GITHUB_ENV"
+          else
+            mkdir -p ~/.android
+            if [ ! -f ~/.android/debug.keystore ]; then
+              echo "Generating persistent debug.keystore for consistent APK updates"
+              keytool -genkey -v \
+                -keystore ~/.android/debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=MovieStreamBD,O=MovieStreamBD,C=BD"
+            else
+              echo "Restored cached debug.keystore — APK will update in-place!"
+            fi
+            echo "APK_BUILD_MODE=debug" >> "$GITHUB_ENV"
+          fi
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Android APK
+        working-directory: android
+        env:
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          if [ "$APK_BUILD_MODE" = "release" ]; then
+            ./gradlew assembleRelease --no-daemon --stacktrace
+          else
+            ./gradlew assembleDebug --no-daemon --stacktrace
+          fi
+
+      - name: Prepare APK release files
+        run: |
+          mkdir -p release
+          if [ "$APK_BUILD_MODE" = "release" ]; then
+            SRC_APK="android/app/build/outputs/apk/release/app-release.apk"
+          else
+            SRC_APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          fi
+          cp "$SRC_APK" release/MovieStreamBD-latest.apk
+          cp "$SRC_APK" "release/MovieStreamBD-v1.0.${{ github.run_number }}.apk"
+          ls -lh release/
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MovieStreamBD-APK
+          path: release/*.apk
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_REPO_TOKEN || secrets.GITHUB_TOKEN }}
+          RAW_TARGET_REPO: ${{ vars.APK_RELEASE_REPO || github.repository }}
+        run: |
+          TARGET_REPO=$(printf '%s' "$RAW_TARGET_REPO" | sed -E 's#^https?://(www\.)?github\.com/##I; s#\.git$##I; s#^/+|/+$##g')
+          echo "Publishing release to $TARGET_REPO"
+          TAG="v1.0.${{ github.run_number }}"
+          if gh release view "$TAG" --repo "$TARGET_REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              release/MovieStreamBD-latest.apk \
+              "release/MovieStreamBD-v1.0.${{ github.run_number }}.apk" \
+              --repo "$TARGET_REPO" \
+              --clobber
+          else
+            gh release create "$TAG" \
+              release/MovieStreamBD-latest.apk \
+              "release/MovieStreamBD-v1.0.${{ github.run_number }}.apk" \
+              --repo "$TARGET_REPO" \
+              --title "MovieStream BD $TAG" \
+              --notes "Automated Android APK build #${{ github.run_number }}." \
+              --latest
+          fi

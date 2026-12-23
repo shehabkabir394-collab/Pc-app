@@ -1,0 +1,138 @@
+{
+  "entities": {
+    "DeviceSession": {
+      "title": "Device Session",
+      "description": "Anonymous device presence heartbeat for live online, daily active, and total Web vs Android install counts.",
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["web", "android"]
+        },
+        "appVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "lastDay": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "sessionsCount": {
+          "type": "integer"
+        },
+        "apkClicks": {
+          "type": "integer"
+        },
+        "firstSeenAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastSeenAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "deviceId",
+        "platform",
+        "appVersion",
+        "lastDay",
+        "sessionsCount",
+        "apkClicks",
+        "firstSeenAt",
+        "lastSeenAt"
+      ]
+    },
+    "DownloadEvent": {
+      "title": "Download Event",
+      "description": "Append-only telemetry record when a user initiates an APK download or install.",
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["web", "android"]
+        },
+        "appVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "source": {
+          "type": "string",
+          "enum": ["update_modal", "update_banner", "account_update", "apk_install"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "deviceId",
+        "platform",
+        "appVersion",
+        "source",
+        "createdAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "Admin User",
+      "description": "Authorized admin account entry granted read access to live analytics.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "createdAt"]
+    },
+    "ConnectionProbe": {
+      "title": "Connection Probe",
+      "description": "Read-only document checked once at startup to verify Firestore connectivity.",
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        }
+      }
+    }
+  },
+  "firestore": {
+    "/deviceSessions/{deviceId}": {
+      "schema": { "$ref": "#/entities/DeviceSession" },
+      "description": "Per-device anonymous heartbeat presence and session counters."
+    },
+    "/downloadEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/DownloadEvent" },
+      "description": "Append-only APK download and install click log."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Explicitly authorized admin users."
+    },
+    "/test/{docId}": {
+      "schema": { "$ref": "#/entities/ConnectionProbe" },
+      "description": "Startup connection check path (/test/connection)."
+    }
+  }
+}

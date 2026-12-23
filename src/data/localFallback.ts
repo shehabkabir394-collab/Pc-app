@@ -1,0 +1,575 @@
+import type {
+  CatalogPageData,
+  CommentItem,
+  FilterOptionsData,
+  HomeFeedData,
+  HotSearchData,
+  MediaItem,
+  NotificationItem,
+  ReelItem,
+  SportsMatch,
+  StreamData,
+  TitleDetail,
+} from '../types/media';
+
+const now = Date.now();
+const DAY = 86_400_000;
+
+function makeItem(partial: Partial<MediaItem> & { id: string; path: string; title: string }): MediaItem {
+  return {
+    subjectId: partial.id.replace(/\D/g, '') || partial.id,
+    type: 'movie',
+    mediaType: partial.type || 'movie',
+    typeBadge: 'Movie',
+    quality: '1080p',
+    language: '',
+    audioLanguage: '',
+    country: '',
+    year: '2026',
+    releaseDate: '2026-10-01',
+    uploadedAtMs: now - DAY,
+    genre: '',
+    platform: '',
+    views: 50000,
+    rating: '8.2',
+    status: '',
+    totalEpisodes: 0,
+    storyline: '',
+    description: '',
+    poster: '',
+    rawPoster: '',
+    previewImage: '',
+    bannerImage: '',
+    isAnime: false,
+    isAdult: false,
+    isHindiDubbed: false,
+    isUpcoming: false,
+    hasResource: true,
+    paletteColors: ['#B91C1C', '#18181B'],
+    ...partial,
+  };
+}
+
+export const fallbackTitles: MediaItem[] = [
+  makeItem({
+    id: 'mb-101',
+    path: '/mb/shadow-of-dhaka-101',
+    title: 'Shadow of Dhaka',
+    type: 'movie',
+    typeBadge: 'Movie',
+    quality: '4K',
+    language: 'Bengali · Hindi Dubbed',
+    audioLanguage: 'Hindi',
+    country: 'Bangladesh',
+    uploadedAtMs: now - 1 * DAY,
+    genre: 'Action, Thriller',
+    platform: 'Hoichoi',
+    views: 94200,
+    rating: '8.6',
+    storyline: "An investigative journalist uncovers a cross-border syndicate operating beneath Dhaka's busiest river port.",
+    isHindiDubbed: true,
+    paletteColors: ['#B91C1C', '#18181B'],
+  }),
+  makeItem({
+    id: 'mb-102',
+    path: '/mb/seoul-midnight-express-102',
+    title: 'Seoul Midnight Express',
+    type: 'series',
+    typeBadge: 'Series',
+    quality: '1080p',
+    language: 'Korean · Hindi Dubbed',
+    audioLanguage: 'Hindi',
+    country: 'South Korea',
+    uploadedAtMs: now - 2 * DAY,
+    genre: 'Drama, Mystery',
+    platform: 'Netflix',
+    views: 88400,
+    rating: '8.8',
+    status: 'Ongoing',
+    totalEpisodes: 8,
+    storyline: 'Two strangers boarding the final subway line in Seoul discover their timelines intersect across ten years.',
+    isHindiDubbed: true,
+    paletteColors: ['#991B1B', '#0F172A'],
+  }),
+  makeItem({
+    id: 'mb-103',
+    path: '/mb/monsoon-rhythm-103',
+    title: 'Monsoon Rhythm',
+    type: 'movie',
+    typeBadge: 'Movie',
+    quality: '1080p',
+    language: 'Hindi',
+    audioLanguage: 'Hindi',
+    country: 'India',
+    uploadedAtMs: now - 3 * DAY,
+    genre: 'Romance, Musical',
+    platform: 'Prime Video',
+    views: 76500,
+    rating: '8.2',
+    storyline: 'A classical violinist from Kolkata and an indie producer in Mumbai collaborate during one unforgettable monsoon season.',
+    isHindiDubbed: true,
+    paletteColors: ['#C2410C', '#1E1B4B'],
+  }),
+  makeItem({
+    id: 'mb-104',
+    path: '/mb/crimson-dynasty-104',
+    title: 'Crimson Dynasty',
+    type: 'series',
+    typeBadge: 'Series',
+    quality: '1080p',
+    language: 'Chinese · Hindi Dubbed',
+    audioLanguage: 'Hindi',
+    country: 'China',
+    uploadedAtMs: now - 4 * DAY,
+    genre: 'Historical, Drama',
+    platform: 'Netflix',
+    views: 68900,
+    rating: '8.4',
+    totalEpisodes: 6,
+    storyline: 'A royal archivist navigates palace intrigue to protect an ancient treaty that keeps five provinces at peace.',
+    isHindiDubbed: true,
+    paletteColors: ['#BE123C', '#1C1917'],
+  }),
+  makeItem({
+    id: 'mb-105',
+    path: '/mb/vikram-protocol-105',
+    title: 'Vikram Protocol',
+    type: 'movie',
+    typeBadge: 'Movie',
+    quality: '4K',
+    language: 'Tamil · Hindi Dubbed',
+    audioLanguage: 'Hindi',
+    country: 'India',
+    uploadedAtMs: now - 5 * DAY,
+    genre: 'Action, Sci-Fi',
+    platform: 'Zee5',
+    views: 81300,
+    rating: '8.5',
+    storyline: 'A retired cyber-forensics specialist is pulled back into service when an autonomous defense grid goes rogue.',
+    isHindiDubbed: true,
+    paletteColors: ['#DC2626', '#09090B'],
+  }),
+  makeItem({
+    id: 'mb-106',
+    path: '/mb/astral-blade-chronicles-106',
+    title: 'Astral Blade Chronicles',
+    type: 'anime',
+    typeBadge: 'Anime',
+    quality: '1080p',
+    language: 'Japanese · Hindi Dubbed',
+    audioLanguage: 'Hindi',
+    country: 'Japan',
+    uploadedAtMs: now - 6 * DAY,
+    genre: 'Anime, Fantasy, Action',
+    platform: 'Crunchyroll',
+    views: 72100,
+    rating: '8.9',
+    totalEpisodes: 4,
+    isAnime: true,
+    isHindiDubbed: true,
+    storyline: 'Young swordsmiths forge starlight blades to defend floating archipelago cities from celestial storms.',
+    paletteColors: ['#7F1D1D', '#172554'],
+  }),
+  makeItem({
+    id: 'mb-107',
+    path: '/mb/padma-horizon-107',
+    title: 'Padma Horizon',
+    type: 'series',
+    typeBadge: 'Series',
+    quality: '1080p',
+    language: 'Bengali',
+    audioLanguage: 'Bengali',
+    country: 'Bangladesh',
+    uploadedAtMs: now - 7 * DAY,
+    genre: 'Drama, Family',
+    platform: 'Chorki',
+    views: 59800,
+    rating: '8.3',
+    status: 'Ongoing',
+    totalEpisodes: 5,
+    storyline: 'Three generations of boatbuilders along the Padma river adapt to changing tides and modern ambitions.',
+    paletteColors: ['#0F766E', '#111827'],
+  }),
+  makeItem({
+    id: 'mb-108',
+    path: '/mb/neon-echoes-108',
+    title: 'Neon Echoes',
+    type: 'movie',
+    typeBadge: 'Movie',
+    quality: '4K',
+    language: 'English',
+    audioLanguage: 'English',
+    country: 'United States',
+    uploadedAtMs: now - 8 * DAY,
+    genre: 'Sci-Fi, Thriller',
+    platform: 'Prime Video',
+    views: 65400,
+    rating: '8.1',
+    storyline: 'An audio restoration engineer hears encrypted coordinates inside vintage magnetic tapes from a vanished satellite.',
+    paletteColors: ['#E11D48', '#030712'],
+  }),
+  makeItem({
+    id: 'mb-113',
+    path: '/mb/dhaka-metro-files-113',
+    title: 'Dhaka Metro Files',
+    type: 'series',
+    typeBadge: 'Series',
+    quality: '4K',
+    language: 'Bengali',
+    audioLanguage: 'Bengali',
+    country: 'Bangladesh',
+    uploadedAtMs: now - 1 * DAY,
+    genre: 'Crime, Thriller',
+    platform: 'Chorki',
+    views: 91000,
+    rating: '8.7',
+    totalEpisodes: 8,
+    storyline: 'An underground railway security chief uncovers a midnight heist ring spanning old and new Dhaka.',
+    paletteColors: ['#DC2626', '#111827'],
+  }),
+  makeItem({
+    id: 'mb-121',
+    path: '/mb/orbital-drift-121',
+    title: 'Orbital Drift',
+    type: 'movie',
+    typeBadge: 'Movie',
+    quality: '4K',
+    language: 'English · Hindi Dubbed',
+    audioLanguage: 'Hindi',
+    country: 'United States',
+    uploadedAtMs: now - 1 * DAY,
+    genre: 'Sci-Fi, Adventure',
+    platform: 'Apple TV+',
+    views: 95400,
+    rating: '8.6',
+    isHindiDubbed: true,
+    storyline: "A salvage crew intercepts a dormant deep-space probe carrying a signal from Earth's future.",
+    paletteColors: ['#2563EB', '#030712'],
+  }),
+  makeItem({
+    id: 'mb-124',
+    path: '/mb/mumbai-blackout-124',
+    title: 'Mumbai Blackout',
+    type: 'series',
+    typeBadge: 'Series',
+    quality: '4K',
+    language: 'Hindi',
+    audioLanguage: 'Hindi',
+    country: 'India',
+    uploadedAtMs: now - 1 * DAY,
+    genre: 'Crime, Suspense',
+    platform: 'Prime Video',
+    views: 89700,
+    rating: '8.7',
+    totalEpisodes: 8,
+    isHindiDubbed: true,
+    storyline: 'When the city power grid goes dark for six hours, a task force races to stop three coordinated heists.',
+    paletteColors: ['#E11D48', '#0F172A'],
+  }),
+];
+
+export const fallbackSports: SportsMatch[] = [];
+
+export const fallbackSportsLeagues = ['All Leagues'];
+
+export const fallbackReels: ReelItem[] = [
+  {
+    id: 'reel-101',
+    subjectId: '101',
+    path: '/mb/shadow-of-dhaka-101',
+    title: 'Shadow of Dhaka — Official Teaser',
+    reelType: 'trailer',
+    playUrl: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8',
+    poster: '',
+    durationSec: 15,
+    year: '2026',
+    rating: '8.6',
+    genre: 'Action, Thriller',
+    season: 0,
+    episode: 1,
+    description: 'Quick Preview · Action, Thriller',
+  },
+  {
+    id: 'reel-102',
+    subjectId: '102',
+    path: '/mb/seoul-midnight-express-102',
+    title: 'Seoul Midnight Express — Ep 1 Short',
+    reelType: 'shorttv',
+    playUrl: 'https://vjs.zencdn.net/v/oceans.mp4',
+    poster: '',
+    durationSec: 15,
+    year: '2026',
+    rating: '8.8',
+    genre: 'Drama, Mystery',
+    season: 1,
+    episode: 1,
+    description: 'ShortTV · K-Drama Mystery',
+  },
+  {
+    id: 'reel-105',
+    subjectId: '105',
+    path: '/mb/vikram-protocol-105',
+    title: 'Vikram Protocol — Action Cut',
+    reelType: 'trailer',
+    playUrl: 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
+    poster: '',
+    durationSec: 60,
+    year: '2026',
+    rating: '8.5',
+    genre: 'Action, Sci-Fi',
+    season: 0,
+    episode: 1,
+    description: 'Quick Preview · South Indian Sci-Fi',
+  },
+  {
+    id: 'reel-106',
+    subjectId: '106',
+    path: '/mb/astral-blade-chronicles-106',
+    title: 'Astral Blade Chronicles — Episode 1 Clip',
+    reelType: 'shorttv',
+    playUrl: 'https://test-streams.mux.dev/tos_ismc/main.m3u8',
+    poster: '',
+    durationSec: 15,
+    year: '2026',
+    rating: '8.9',
+    genre: 'Anime, Fantasy',
+    season: 1,
+    episode: 1,
+    description: 'ShortTV · Anime Zone',
+  },
+];
+
+export const LocalCatalogFallback = {
+  homeFeed(): HomeFeedData {
+    return {
+      banners: fallbackTitles.filter((t) => t.type === 'movie').slice(0, 6),
+      trending: [...fallbackTitles].sort((a, b) => b.views - a.views),
+      upcoming: fallbackTitles.slice(-6),
+      updates24h: [...fallbackTitles].sort((a, b) => b.uploadedAtMs - a.uploadedAtMs),
+      sections: [
+        {
+          title: 'Hindi Dubbed Hits',
+          badge: 'HINDI AUDIO',
+          categoryPath: '/language/hindi-dubbed',
+          items: fallbackTitles.filter((t) => t.isHindiDubbed),
+        },
+        {
+          title: 'Trending Bengali Movies & Series',
+          badge: 'DHAKA & KOLKATA',
+          categoryPath: '/language/bangla',
+          items: fallbackTitles.filter((t) => t.country === 'Bangladesh'),
+        },
+        {
+          title: 'K-Drama Favorites',
+          badge: 'KOREAN SERIES',
+          categoryPath: '/language/korean',
+          items: fallbackTitles.filter((t) => t.country === 'South Korea'),
+        },
+        {
+          title: 'South Indian & Bollywood',
+          badge: 'INDIA TRENDING',
+          categoryPath: '/bollywood',
+          items: fallbackTitles.filter((t) => t.country === 'India'),
+        },
+        {
+          title: 'Anime in Hindi & Sub',
+          badge: 'ANIME ZONE',
+          categoryPath: '/anime',
+          items: fallbackTitles.filter((t) => t.isAnime),
+        },
+        {
+          title: '18+ Adult Spotlight',
+          badge: '18+',
+          categoryPath: '/adult18plus',
+          items: fallbackTitles.filter((t) => t.isAdult),
+        },
+      ].filter((s) => s.items.length > 0),
+      latestGrid: fallbackTitles,
+      reelsPreview: fallbackReels,
+      sportsPreview: fallbackSports,
+      isFromFallback: true,
+    };
+  },
+
+  catalogByCategory(category: string, page = 1): CatalogPageData {
+    const c = category.toLowerCase();
+    let filtered = fallbackTitles;
+    if (c.includes('midnight') || c.includes('adult') || c.includes('erotic') || c.includes('hot')) {
+      filtered = fallbackTitles.filter((t) => t.isAdult);
+    } else if (c.includes('movie')) filtered = fallbackTitles.filter((t) => t.type === 'movie');
+    else if (c.includes('series') || c.includes('drama')) filtered = fallbackTitles.filter((t) => t.type === 'series');
+    else if (c.includes('korean')) filtered = fallbackTitles.filter((t) => t.country.includes('Korea'));
+    else if (c.includes('chinese')) filtered = fallbackTitles.filter((t) => t.country.includes('China'));
+    else if (c.includes('hindi')) filtered = fallbackTitles.filter((t) => t.isHindiDubbed);
+    else if (c.includes('south') || c.includes('bollywood')) filtered = fallbackTitles.filter((t) => t.country === 'India');
+    else if (c.includes('english')) filtered = fallbackTitles.filter((t) => t.language.includes('English'));
+    else if (c.includes('bangla') || c.includes('bengali')) filtered = fallbackTitles.filter((t) => t.country === 'Bangladesh');
+    else if (c.includes('anime')) filtered = fallbackTitles.filter((t) => t.isAnime);
+    return {
+      items: filtered,
+      page,
+      totalPages: 1,
+      totalCount: filtered.length,
+      hasMore: false,
+      isFromFallback: true,
+    };
+  },
+
+  search(query: string): CatalogPageData {
+    const q = query.trim().toLowerCase();
+    const matched = !q
+      ? fallbackTitles
+      : fallbackTitles.filter((t) => `${t.title} ${t.genre} ${t.language} ${t.country} ${t.storyline}`.toLowerCase().includes(q));
+    return {
+      items: matched,
+      page: 1,
+      totalPages: 1,
+      totalCount: matched.length,
+      hasMore: false,
+      isFromFallback: true,
+    };
+  },
+
+  hotSearch(): HotSearchData {
+    return {
+      keywords: fallbackTitles.slice(0, 8).map((t) => t.title),
+      subjects: fallbackTitles.slice(0, 6),
+      movieRankings: fallbackTitles.filter((t) => t.type === 'movie'),
+      seriesRankings: fallbackTitles.filter((t) => t.type === 'series'),
+      animeRankings: fallbackTitles.filter((t) => t.isAnime),
+      dramaRankings: fallbackTitles.filter((t) => t.type === 'series'),
+    };
+  },
+
+  filterOptions(): FilterOptionsData {
+    return {
+      languages: ['Hindi', 'Bengali', 'Korean', 'Chinese', 'Tamil', 'English', 'Japanese', 'Urdu'],
+      types: ['Movie', 'Series', 'Anime'],
+      genres: ['Action', 'Drama', 'Thriller', 'Romance', 'Mystery', 'Sci-Fi', 'Historical', 'Adventure', 'Fantasy'],
+      years: ['2026', '2025', '2024'],
+      countries: ['Bangladesh', 'India', 'South Korea', 'China', 'Japan', 'United States'],
+    };
+  },
+
+  platform(name: string): CatalogPageData {
+    const matched = fallbackTitles.filter((t) => t.platform.toLowerCase().includes(name.toLowerCase()));
+    const list = matched.length > 0 ? matched : fallbackTitles.slice(0, 6);
+    return { items: list, page: 1, totalPages: 1, totalCount: list.length, hasMore: false, isFromFallback: true };
+  },
+
+  details(path: string, title: string): TitleDetail {
+    const found =
+      fallbackTitles.find((t) => path && t.path === path) ||
+      fallbackTitles.find((t) => title && t.title.toLowerCase() === title.toLowerCase()) ||
+      fallbackTitles[0];
+    const epCount = Math.max(1, found.totalEpisodes);
+    return {
+      id: found.id,
+      subjectId: found.subjectId,
+      path: path || found.path,
+      title: title || found.title,
+      type: found.type,
+      typeBadge: found.typeBadge || 'Movie',
+      quality: found.quality,
+      language: found.language,
+      audioLanguage: found.audioLanguage,
+      country: found.country,
+      year: found.year,
+      releaseDate: found.releaseDate,
+      genre: found.genre,
+      platform: found.platform,
+      rating: found.rating,
+      storyline: found.storyline,
+      poster: found.poster,
+      rawPoster: found.rawPoster,
+      previewImage: found.previewImage,
+      episodes: Array.from({ length: epCount }, (_, i) => ({
+        label: found.type === 'movie' ? `${found.title} (${found.quality})` : `Episode ${i + 1}`,
+        number: i + 1,
+        seasonNumber: found.type === 'movie' ? 0 : 1,
+        episodeNumber: i + 1,
+        thumbnail: found.poster,
+        kind: found.type === 'movie' ? 'Feature Film' : `Season 1 · Episode ${i + 1}`,
+        sources: [],
+      })),
+      dubs: [
+        { language: found.audioLanguage || 'Hindi', label: found.audioLanguage || 'Hindi', path: found.path },
+        { language: 'Original Audio', label: 'Original Audio', path: '' },
+      ],
+      staff: [
+        { staffId: 'st-1', name: 'A. Rahman', role: 'Director', avatar: '' },
+        { staffId: 'st-2', name: 'N. Sultana', role: 'Lead Cast', avatar: '' },
+        { staffId: 'st-3', name: 'K. Min-ho', role: 'Screenplay', avatar: '' },
+      ],
+      isUpcoming: false,
+      hasResource: true,
+      paletteColors: found.paletteColors,
+    };
+  },
+
+  streams(): StreamData {
+    return {
+      sources: [
+        {
+          url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8',
+          proxyUrl: '',
+          quality: '1080p',
+          provider: 'Stream Server 1 (HLS)',
+          type: 'application/vnd.apple.mpegurl',
+          format: 'hls',
+          mime: 'application/vnd.apple.mpegurl',
+          audioLanguage: 'Hindi',
+          sizeBytes: 1_240_000_000,
+          isTrailer: false,
+        },
+        {
+          url: 'https://vjs.zencdn.net/v/oceans.mp4',
+          proxyUrl: '',
+          quality: '720p',
+          provider: 'Stream Server 2',
+          type: 'video/mp4',
+          format: 'mp4',
+          mime: 'video/mp4',
+          audioLanguage: 'Original',
+          sizeBytes: 680_000_000,
+          isTrailer: false,
+        },
+        {
+          url: 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
+          proxyUrl: '',
+          quality: '480p',
+          provider: 'Data Saver Server',
+          type: 'video/mp4',
+          format: 'mp4',
+          mime: 'video/mp4',
+          audioLanguage: 'Hindi',
+          sizeBytes: 340_000_000,
+          isTrailer: false,
+        },
+      ],
+      downloads: [],
+      subtitles: [],
+    };
+  },
+
+  comments(): CommentItem[] {
+    return [
+      { userName: 'Rafiqul', content: 'Great pacing and crisp picture quality!', createdAt: '2 hours ago' },
+      { userName: 'Tasnim', content: 'Loved the soundtrack and Hindi dub clarity.', createdAt: 'Yesterday' },
+    ];
+  },
+
+  notifications(): NotificationItem[] {
+    return fallbackTitles.slice(0, 6).map((item, idx) => ({
+      id: item.id,
+      type: 'RELEASE',
+      title: item.title,
+      message: `${item.typeBadge} · ${item.language}`,
+      path: item.path,
+      poster: item.poster,
+      quality: item.quality,
+      rating: item.rating,
+      createdAt: now - idx * 3_600_000,
+    }));
+  },
+};

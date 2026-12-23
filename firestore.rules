@@ -1,0 +1,168 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 8 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'mdsiraj76@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidDeviceSession(data, deviceId) {
+      return data.keys().hasAll([
+        'deviceId',
+        'platform',
+        'appVersion',
+        'lastDay',
+        'sessionsCount',
+        'apkClicks',
+        'firstSeenAt',
+        'lastSeenAt'
+      ])
+      && data.keys().hasOnly([
+        'deviceId',
+        'platform',
+        'appVersion',
+        'lastDay',
+        'sessionsCount',
+        'apkClicks',
+        'firstSeenAt',
+        'lastSeenAt'
+      ])
+      && data.deviceId is string
+      && data.deviceId == deviceId
+      && data.deviceId.size() >= 8
+      && data.deviceId.size() <= 64
+      && data.platform is string
+      && data.platform in ['web', 'android']
+      && data.appVersion is string
+      && data.appVersion.size() >= 1
+      && data.appVersion.size() <= 32
+      && data.lastDay is string
+      && data.lastDay.size() == 10
+      && data.lastDay.matches('^\\d{4}-\\d{2}-\\d{2}$')
+      && data.sessionsCount is int
+      && data.sessionsCount >= 1
+      && data.sessionsCount <= 1000000
+      && data.apkClicks is int
+      && data.apkClicks >= 0
+      && data.apkClicks <= 100000
+      && data.firstSeenAt is timestamp
+      && data.lastSeenAt is timestamp;
+    }
+
+    function isValidDownloadEvent(data) {
+      return data.keys().hasAll(['deviceId', 'platform', 'appVersion', 'source', 'createdAt'])
+        && data.keys().hasOnly(['deviceId', 'platform', 'appVersion', 'source', 'createdAt'])
+        && isValidId(data.deviceId)
+        && data.deviceId.size() <= 64
+        && data.platform is string
+        && data.platform in ['web', 'android']
+        && data.appVersion is string
+        && data.appVersion.size() >= 1
+        && data.appVersion.size() <= 32
+        && data.source is string
+        && data.source in ['update_modal', 'update_banner', 'account_update', 'apk_install']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['email', 'createdAt'])
+        && data.keys().hasOnly(['email', 'createdAt'])
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 160
+        && data.createdAt is timestamp;
+    }
+
+    match /deviceSessions/{deviceId} {
+      allow get: if isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(deviceId)
+        && deviceId.size() <= 64
+        && isValidDeviceSession(incoming(), deviceId)
+        && incoming().firstSeenAt == request.time
+        && incoming().lastSeenAt == request.time
+        && incoming().sessionsCount == 1
+        && incoming().apkClicks <= 1;
+      allow update: if isValidId(deviceId)
+        && deviceId.size() <= 64
+        && isValidDeviceSession(incoming(), deviceId)
+        && (
+          isAdmin() || (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'appVersion',
+              'lastDay',
+              'sessionsCount',
+              'apkClicks',
+              'lastSeenAt'
+            ])
+            && incoming().deviceId == existing().deviceId
+            && incoming().platform == existing().platform
+            && incoming().firstSeenAt == existing().firstSeenAt
+            && incoming().lastSeenAt == request.time
+            && incoming().sessionsCount >= existing().sessionsCount
+            && incoming().sessionsCount <= existing().sessionsCount + 1
+            && incoming().apkClicks >= existing().apkClicks
+            && incoming().apkClicks <= existing().apkClicks + 1
+          )
+        );
+      allow delete: if isAdmin();
+    }
+
+    match /downloadEvents/{eventId} {
+      allow get: if isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(eventId)
+        && eventId.size() <= 96
+        && isValidDownloadEvent(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
+    match /admins/{uid} {
+      allow get: if isVerifiedUser() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(uid)
+        && isValidAdminUser(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(uid)
+        && isValidAdminUser(incoming())
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin();
+    }
+
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+      allow list, create, update, delete: if false;
+    }
+  }
+}

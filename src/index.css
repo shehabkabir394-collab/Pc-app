@@ -1,0 +1,262 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: "Plus Jakarta Sans Local";
+  src: url("/fonts/plus_jakarta_sans.ttf") format("truetype");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "DM Sans Local";
+  src: url("/fonts/dm_sans.ttf") format("truetype");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono Local";
+  src: url("/fonts/jetbrains_mono.ttf") format("truetype");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@theme {
+  --color-cv-bg-deep: #050711;
+  --color-cv-bg-mid: #070c1c;
+  --color-cv-bg-bottom: #03050c;
+  --color-cv-surface: #0b1328;
+  --color-cv-surface-elevated: #111c3a;
+  --color-cv-surface-card: #13161b;
+
+  --color-cv-accent-red: #f87171;
+  --color-cv-accent-red-light: #fca5a5;
+  --color-cv-accent-red-deep: #ef4444;
+  --color-cv-accent-rose: #fb7185;
+
+  --color-cv-emerald: #00c882;
+  --color-cv-emerald-light: #6ee7b7;
+  --color-cv-gold: #f5b932;
+
+  --color-cv-text-primary: #f3f5f8;
+  --color-cv-text-muted: #98a2b3;
+  --color-cv-text-dim: #6e7787;
+
+  --color-cv-glass-border: rgba(248, 180, 188, 0.14);
+  --color-cv-glass-border-strong: rgba(248, 113, 113, 0.30);
+  --color-cv-glass-highlight: rgba(255, 255, 255, 0.15);
+  --color-cv-glass-tint: rgba(8, 12, 26, 0.86);
+
+  --font-display: "Plus Jakarta Sans", "Plus Jakarta Sans Local", system-ui, -apple-system, sans-serif;
+  --font-sans: "DM Sans", "DM Sans Local", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "JetBrains Mono Local", ui-monospace, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    background-color: #050711;
+    color: #f3f5f8;
+    font-family: var(--font-sans);
+    overflow-x: hidden;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+  }
+  button,
+  a {
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
+}
+
+.cv-liquid-canvas {
+  background-color: #050711;
+  background-image:
+    radial-gradient(ellipse 65% 45% at 16% 4%, rgba(248, 113, 113, 0.14), transparent 70%),
+    radial-gradient(ellipse 55% 40% at 88% 22%, rgba(251, 113, 133, 0.09), transparent 70%),
+    linear-gradient(180deg, #050711 0%, #070c1c 50%, #03050c 100%);
+  background-attachment: scroll;
+}
+
+.cv-perf-shelf {
+  content-visibility: auto;
+  contain-intrinsic-size: 290px;
+}
+
+/* Hide scrollbars cleanly for horizontal shelves */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  -webkit-overflow-scrolling: touch;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Subtle dark scrollbar for main container */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: #050711;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(248, 180, 188, 0.18);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(248, 113, 113, 0.4);
+}
+
+/* Custom range input for video scrub slider */
+input[type="range"].cv-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+input[type="range"].cv-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: transparent;
+}
+input[type="range"].cv-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: #f87171;
+  border: 2px solid #ffffff;
+  margin-top: -5px;
+  box-shadow: 0 0 8px rgba(239, 68, 68, 0.65);
+  transition: transform 0.12s ease;
+}
+input[type="range"].cv-slider:hover::-webkit-slider-thumb {
+  transform: scale(1.2);
+}
+input[type="range"].cv-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: #f87171;
+  border: 2px solid #ffffff;
+}
+
+@keyframes cv-star-twinkle {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.2);
+  }
+}
+
+@keyframes cv-splash-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes cv-splash-glint {
+  0% {
+    opacity: 0;
+    transform: translateX(-140%) rotate(22deg);
+  }
+  20% {
+    opacity: 0.8;
+  }
+  80% {
+    opacity: 0.55;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(180%) rotate(22deg);
+  }
+}
+
+@keyframes cv-splash-line-x {
+  0% {
+    opacity: 0;
+    transform: scaleX(0);
+  }
+  100% {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
+@keyframes cv-splash-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.cv-splash-backdrop {
+  background-color: #050711;
+  background-image:
+    radial-gradient(
+      ellipse 46% 52% at 50% 48%,
+      rgba(148, 163, 184, 0.11) 0%,
+      rgba(30, 41, 59, 0.07) 48%,
+      transparent 80%
+    ),
+    radial-gradient(circle at 50% 50%, #091024 0%, #050711 72%);
+}
+
+.cv-splash-star {
+  animation-name: cv-star-twinkle;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+}
+
+.cv-splash-lockup {
+  animation: cv-splash-pop 650ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.cv-splash-glint {
+  animation: cv-splash-glint 950ms ease-out 520ms both;
+}
+
+.cv-splash-gold-line {
+  transform-origin: center;
+  animation: cv-splash-line-x 550ms cubic-bezier(0.22, 1, 0.36, 1) 820ms both;
+}
+
+.cv-splash-tagline {
+  animation: cv-splash-rise 480ms ease-out 1050ms both;
+}
+
+.cv-splash-domain {
+  animation: cv-splash-rise 480ms ease-out 1240ms both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
