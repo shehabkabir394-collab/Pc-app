@@ -38,23 +38,23 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'npm'
 
       - name: Install web dependencies
         run: npm install --legacy-peer-deps
 
       - name: Sync unified desktop version
+        env:
+          BUILD_NUM: ${{ github.run_number }}
         shell: bash
         run: |
-          BUILD_NUM="${{ github.run_number }}"
           VERSION="1.0.${BUILD_NUM}"
-          node -e "
-            const fs = require('fs');
-            const p = 'desktop/package.json';
-            const pkg = JSON.parse(fs.readFileSync(p, 'utf8'));
-            pkg.version = '${VERSION}';
-            fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + '\n');
-          "
+          node <<'EOF'
+          const fs = require('fs');
+          const p = 'desktop/package.json';
+          const pkg = JSON.parse(fs.readFileSync(p, 'utf8'));
+          pkg.version = '1.0.' + process.env.BUILD_NUM;
+          fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + '\n');
+          EOF
           echo "Unified Windows build version: ${VERSION} (build #${BUILD_NUM})"
 
       - name: Build web frontend
@@ -110,22 +110,22 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'npm'
 
       - name: Install web dependencies
         run: npm install --legacy-peer-deps
 
       - name: Sync unified desktop version
+        env:
+          BUILD_NUM: ${{ github.run_number }}
         run: |
-          BUILD_NUM="${{ github.run_number }}"
           VERSION="1.0.${BUILD_NUM}"
-          node -e "
-            const fs = require('fs');
-            const p = 'desktop/package.json';
-            const pkg = JSON.parse(fs.readFileSync(p, 'utf8'));
-            pkg.version = '${VERSION}';
-            fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + '\n');
-          "
+          node <<'EOF'
+          const fs = require('fs');
+          const p = 'desktop/package.json';
+          const pkg = JSON.parse(fs.readFileSync(p, 'utf8'));
+          pkg.version = '1.0.' + process.env.BUILD_NUM;
+          fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + '\n');
+          EOF
           echo "Unified Linux build version: ${VERSION} (build #${BUILD_NUM})"
 
       - name: Build web frontend
@@ -192,32 +192,30 @@ jobs:
           TARGET_REPO: ${{ github.repository }}
           COMMIT_MSG: ${{ github.event.head_commit.message }}
         run: |
-          VERSION="1.0.${BUILD_NUM}"
-          TAG="v${VERSION}"
-          node -e "
-            const fs = require('fs');
-            const buildNumber = Number(process.env.BUILD_NUM || 1);
-            const repo = process.env.TARGET_REPO;
-            const version = '1.0.' + buildNumber;
-            const tag = 'v' + version;
-            const rawMsg = String(process.env.COMMIT_MSG || '').split('\n')[0].trim().slice(0, 220);
-            const releaseNotes = rawMsg
-              ? rawMsg + ' — Unified Windows (.exe) and Linux (.AppImage / .deb) release.'
-              : 'Unified Windows (.exe) and Linux (.AppImage / .deb) desktop release #' + buildNumber + '.';
-            const manifest = {
-              version,
-              buildNumber,
-              tag,
-              publishedAt: new Date().toISOString(),
-              releaseNotes,
-              githubRepo: repo,
-              windowsSetupUrl: 'https://github.com/' + repo + '/releases/download/pc-latest/MovieStreamBD-Setup.exe',
-              windowsPortableUrl: 'https://github.com/' + repo + '/releases/download/pc-latest/MovieStreamBD-Portable.exe',
-              linuxAppImageUrl: 'https://github.com/' + repo + '/releases/download/pc-latest/MovieStreamBD-Linux.AppImage',
-              linuxDebUrl: 'https://github.com/' + repo + '/releases/download/pc-latest/MovieStreamBD-Linux.deb',
-            };
-            fs.writeFileSync('release-assets/desktop-version.json', JSON.stringify(manifest, null, 2) + '\n');
-          "
+          node <<'EOF'
+          const fs = require('fs');
+          const buildNumber = Number(process.env.BUILD_NUM || 1);
+          const repo = process.env.TARGET_REPO;
+          const version = '1.0.' + buildNumber;
+          const tag = 'v' + version;
+          const rawMsg = String(process.env.COMMIT_MSG || '').split(/\r?\n/)[0].trim().slice(0, 220);
+          const releaseNotes = rawMsg
+            ? rawMsg + ' — Unified Windows (.exe) and Linux (.AppImage / .deb) release.'
+            : 'Unified Windows (.exe) and Linux (.AppImage / .deb) desktop release #' + buildNumber + '.';
+          const manifest = {
+            version,
+            buildNumber,
+            tag,
+            publishedAt: new Date().toISOString(),
+            releaseNotes,
+            githubRepo: repo,
+            windowsSetupUrl: 'https://github.com/' + repo + '/releases/download/pc-latest/MovieStreamBD-Setup.exe',
+            windowsPortableUrl: 'https://github.com/' + repo + '/releases/download/pc-latest/MovieStreamBD-Portable.exe',
+            linuxAppImageUrl: 'https://github.com/' + repo + '/releases/download/pc-latest/MovieStreamBD-Linux.AppImage',
+            linuxDebUrl: 'https://github.com/' + repo + '/releases/download/pc-latest/MovieStreamBD-Linux.deb',
+          };
+          fs.writeFileSync('release-assets/desktop-version.json', JSON.stringify(manifest, null, 2) + '\n');
+          EOF
           ls -lh release-assets/
           cat release-assets/desktop-version.json
 
