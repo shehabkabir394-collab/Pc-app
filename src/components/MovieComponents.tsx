@@ -111,22 +111,23 @@ export function MovieStreamTopBar({
   }, [showLangMenu]);
 
   return (
-    <header className="sticky top-0 z-30 w-full bg-[#060914]/96 md:bg-[#060914]/92 md:backdrop-blur-xl border-b border-cv-glass-border">
-      <div className="px-3 md:px-6 py-2.5 flex flex-col gap-2">
+    <header className="sticky top-0 z-30 w-full bg-[#060914]/95 md:backdrop-blur-xl border-b border-cv-glass-border">
+      <div className="px-3 md:px-6 py-2.5 md:py-0 md:h-[64px] flex flex-col justify-center gap-2">
         <div className="flex items-center gap-2.5 md:gap-4 w-full">
           {showBackButton && (
             <button
               type="button"
               onClick={onBackClick}
               aria-label="Navigate back"
-              className="w-10 h-10 rounded-xl flex items-center justify-center text-cv-text-primary hover:bg-cv-surface-elevated transition-colors shrink-0 cursor-pointer"
+              title="Back (Alt+Left)"
+              className="w-9 h-9 rounded-lg flex items-center justify-center text-cv-text-primary hover:bg-cv-surface-elevated transition-colors shrink-0 cursor-pointer"
             >
-              <ArrowLeft className="w-5 h-5" />
+              <ArrowLeft className="w-4.5 h-4.5" />
             </button>
           )}
 
           {titleOverride ? (
-            <span className="font-display font-bold text-lg text-cv-text-primary truncate flex-1">
+            <span className="font-display font-bold text-base md:text-lg text-cv-text-primary truncate flex-1">
               {titleOverride}
             </span>
           ) : (
@@ -134,15 +135,15 @@ export function MovieStreamTopBar({
               <button
                 type="button"
                 onClick={onBrandClick}
-                className="flex items-center gap-2 rounded-xl px-1 py-1 hover:opacity-90 transition-opacity shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-cv-accent-red"
+                className="flex lg:hidden items-center gap-2 rounded-lg px-1 py-1 hover:opacity-90 transition-opacity shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-cv-accent-red"
               >
-                <MovieStreamLogoMark className="w-10 h-8 shrink-0 drop-shadow-[0_0_8px_rgba(229,50,50,0.4)]" />
-                <span className="font-display font-extrabold text-[17px] tracking-tight text-white whitespace-nowrap">
+                <MovieStreamLogoMark className="w-9 h-7 shrink-0" />
+                <span className="font-display font-extrabold text-[16px] tracking-tight text-white whitespace-nowrap">
                   MovieStream<span className="text-[#E53232]">BD</span>
                 </span>
                 {kidsMode && (
-                  <span className="px-1.5 py-0.5 rounded-md bg-cv-emerald/20 border border-cv-emerald/45 font-mono text-[9px] font-bold text-cv-emerald whitespace-nowrap">
-                    KIDS
+                  <span className="text-[11px] font-medium text-cv-emerald whitespace-nowrap">
+                    Kids
                   </span>
                 )}
               </button>
@@ -151,21 +152,21 @@ export function MovieStreamTopBar({
                 <button
                   type="button"
                   onClick={onSearchClick}
-                  className="hidden md:flex flex-1 max-w-xl mx-auto h-10 px-3.5 rounded-[14px] bg-cv-surface-elevated/85 border border-cv-glass-border-strong hover:border-cv-accent-red/60 items-center gap-2.5 text-left transition-colors cursor-pointer"
+                  className="hidden md:flex flex-1 max-w-2xl h-10 px-3.5 rounded-lg bg-cv-surface/90 border border-cv-glass-border hover:border-cv-glass-border-strong items-center gap-2.5 text-left transition-colors cursor-pointer"
                 >
-                  <Search className="w-4 h-4 text-cv-accent-red-light shrink-0" />
+                  <Search className="w-4 h-4 text-cv-text-muted shrink-0" />
                   <span className="text-sm text-cv-text-muted truncate flex-1">
                     {kidsMode
                       ? 'Search cartoons & animated movies…'
                       : 'Search movies, web series, K-Drama, anime…'}
                   </span>
-                  <span className="font-mono text-[10px] font-bold text-cv-accent-red-light bg-cv-accent-red/15 border border-cv-accent-red/30 rounded px-1.5 py-0.5 whitespace-nowrap">
+                  <kbd className="font-mono text-[11px] text-cv-text-dim bg-white/[0.05] border border-cv-glass-border rounded px-1.5 py-0.5 whitespace-nowrap">
                     {isMac ? '⌘K' : 'Ctrl+K'}
-                  </span>
+                  </kbd>
                 </button>
               ) : null}
 
-              <div className={`flex-1 ${!showBackButton ? 'md:hidden' : ''}`} />
+              <div className="flex-1" />
             </>
           )}
 
@@ -174,9 +175,10 @@ export function MovieStreamTopBar({
               type="button"
               onClick={onSearchClick}
               aria-label="Search"
-              className="w-9 h-9 rounded-full flex items-center justify-center text-cv-text-primary hover:bg-cv-surface-elevated transition-colors shrink-0 cursor-pointer"
+              title="Search (Ctrl+K)"
+              className="w-9 h-9 rounded-lg flex items-center justify-center text-cv-text-primary hover:bg-cv-surface-elevated transition-colors shrink-0 cursor-pointer"
             >
-              <Search className="w-5 h-5" />
+              <Search className="w-4.5 h-4.5" />
             </button>
           )}
 
@@ -186,7 +188,7 @@ export function MovieStreamTopBar({
               onClick={onLockClick}
               aria-label="Lock app"
               title="Lock App"
-              className="w-9 h-9 rounded-full bg-cv-surface border border-cv-glass-border hover:border-cv-accent-red/50 flex items-center justify-center text-cv-text-primary hover:text-cv-accent-red-light transition-colors shrink-0 cursor-pointer"
+              className="w-9 h-9 rounded-lg bg-cv-surface border border-cv-glass-border hover:border-cv-accent-red/50 flex items-center justify-center text-cv-text-primary hover:text-cv-accent-red-light transition-colors shrink-0 cursor-pointer"
             >
               <Lock className="w-4 h-4" />
             </button>
@@ -200,15 +202,15 @@ export function MovieStreamTopBar({
                 type="button"
                 onClick={() => setShowLangMenu((v) => !v)}
                 aria-label="Catalog language"
-                className="h-9 px-2.5 rounded-full bg-cv-surface border border-cv-glass-border hover:border-cv-glass-border-strong flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                className="h-9 px-2.5 rounded-lg bg-cv-surface border border-cv-glass-border hover:border-cv-glass-border-strong flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
               >
                 <Globe className="w-3.5 h-3.5 text-cv-text-muted" />
-                <span className="font-mono text-[11px] font-semibold text-cv-text-primary">
+                <span className="font-mono text-[11px] font-medium text-cv-text-primary">
                   {currentLanguage.toUpperCase()}
                 </span>
               </button>
               {showLangMenu && (
-                <div className="absolute right-0 mt-2 w-44 rounded-2xl bg-cv-surface border border-cv-glass-border-strong shadow-2xl shadow-black/70 py-1.5 z-50">
+                <div className="absolute right-0 mt-2 w-44 rounded-xl bg-cv-surface border border-cv-glass-border-strong shadow-2xl shadow-black/70 py-1.5 z-50">
                   {supportedLanguages.map(([code, label]) => (
                     <button
                       key={code}
@@ -234,11 +236,12 @@ export function MovieStreamTopBar({
             type="button"
             onClick={onNotificationsClick}
             aria-label="Notifications"
-            className="relative w-9 h-9 rounded-full flex items-center justify-center text-cv-text-primary hover:bg-cv-surface-elevated transition-colors shrink-0 cursor-pointer"
+            title="Notifications"
+            className="relative w-9 h-9 rounded-lg flex items-center justify-center text-cv-text-primary hover:bg-cv-surface-elevated transition-colors shrink-0 cursor-pointer"
           >
-            <Bell className="w-5 h-5" />
+            <Bell className="w-4.5 h-4.5" />
             {notificationCount > 0 && (
-              <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-cv-accent-red-deep text-white font-mono text-[10px] font-bold flex items-center justify-center">
+              <span className="absolute -top-0.5 -right-0.5 min-w-[17px] h-[17px] px-1 rounded-full bg-cv-accent-red-deep text-white font-mono text-[10px] font-bold flex items-center justify-center tabular-nums">
                 {notificationCount > 9 ? '9+' : notificationCount}
               </span>
             )}
@@ -247,10 +250,10 @@ export function MovieStreamTopBar({
           <button
             type="button"
             onClick={onRequestClick}
-            className="h-9 px-3 rounded-full bg-cv-accent-red/20 border border-cv-glass-border-strong hover:bg-cv-accent-red/30 text-cv-accent-red-light flex items-center gap-1 font-mono text-[11px] font-bold transition-colors shrink-0 cursor-pointer whitespace-nowrap"
+            className="h-9 px-3.5 rounded-lg bg-cv-accent-red-deep hover:bg-cv-accent-red text-white flex items-center gap-1.5 text-xs font-semibold transition-colors shrink-0 cursor-pointer whitespace-nowrap"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Req</span>
+            <span className="hidden sm:inline">Request</span>
           </button>
         </div>
 

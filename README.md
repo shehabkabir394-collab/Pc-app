@@ -1,39 +1,62 @@
-# MovieStream BD (Web Edition)
+# MovieStream BD — Desktop Edition (Windows & Linux)
 
-MovieStream BD is a full-stack React + TypeScript + Express web application rewritten from the original Android (Kotlin + Jetpack Compose) project. It provides movie, web series, K-Drama, and anime discovery alongside a custom HLS/MP4 watch page, live sports streaming, vertical Reels & ShortTV, and local watchlist/offline download management.
+MovieStream BD is a desktop-first React + TypeScript + Express streaming app packaged with Electron for **Windows 10/11 (`.exe`)** and **Linux (`.AppImage` & `.deb`)**. It bundles the production frontend and Express API/proxy server (including the local catalog archive) so the packaged desktop app runs with no Node.js installation required.
 
 ## Key Features
 
-- **Home Discovery**: Quick-nav category pills, auto-advancing hero spotlight carousel, streaming platform strip (Chorki, Bongo, Hoichoi, Zee5, Netflix, Prime Video, Disney+, Apple TV+, Max, Crunchyroll, Viu, Hulu), live sports preview cards, vertical Reels/ShortTV previews, 24h updates, bilingual explore categories, Top 10 ranked shelf, curated sections, coming soon shelf, latest grid, and title request CTA.
-- **Full A–Z Catalog & Platform Views**: Debounced search, ranking charts, category filters, A–Z letter bar, advanced filter modal (type, language, genre, sort), pagination, and per-platform catalog switching.
-- **Watch Page & Player**: Custom 16:9 HTML5 + `hls.js` player with auto-hiding controls, quality/server switcher, playback speed (`0.5x`–`2x`), subtitle track selector, Picture-in-Picture, fullscreen, double-click & keyboard seek shortcuts (`Space`, `←`/`→`, `F`), automatic resume & progress saving, multi-season episode tabs, audio/dubbing switcher, cast & crew, viewer reviews, and related recommendations.
-- **Live Sports**: Integrated live HLS/MP4 stage with multi-channel switching, league filters, match scorecards, and local match reminders.
-- **Reels & ShortTV**: Fullscreen vertical snap-scroll player with `All` / `Trailers` / `ShortTV` tabs, language selector, tap-to-pause, mute toggle, Up Next queue sheet, and keyboard navigation (`↑`/`↓`).
-- **Saved Library & Offline Downloads**: Favorites and Watch Later folders, JSON backup export/import, and in-app offline MP4 caching in IndexedDB with pause/resume/delete controls.
-- **Library & Settings**: Local storage summary stats, catalog language picker, Family Safe Mode (18+ filter), default stream quality (`High Quality` vs `Data Saver`), GitHub release update check, watch history with progress bars, sports reminders, recent searches, and movie request log.
-- **Bundled Archive Backend (`server.ts`)**: Proxies `/api/*` requests to `moviestreambd.fun` with timeout/cooldown handling and automatically falls back to the bundled 10,916-title archive (`data/mlbd-archive.json.gz`) when upstream is unavailable.
+- **Desktop App Shell**: Full-height left sidebar navigation (`Home`, `Explore Catalog`, `Movies`, `Web Series`, `Anime`, `Live Sports`, `Reels & Trailers`, `Watchlist & Saved`, `Offline Downloads`, `Settings`), wide search bar (`Ctrl+K`), keyboard back (`Alt+←`), and native fullscreen (`F11`).
+- **Watch Player**: Custom 16:9 HTML5 + `hls.js` player with server/quality switcher, playback speed (`0.5x`–`2x`), subtitles, Picture-in-Picture, fullscreen, keyboard shortcuts (`Space`, `←`/`→`, `F`), automatic resume, and episode tabs.
+- **Live Sports & Reels**: Multi-channel live HLS/MP4 sports stage with league filters and match reminders, plus vertical Reels & ShortTV view.
+- **Library & Local Storage**: Favorites, Watch Later, watch history, JSON backup export/import, offline MP4 caching, and PIN app lock stored locally on your PC.
+- **Bundled Backend (`server.ts`)**: Runs embedded on `127.0.0.1` inside Electron (`ELECTRON_RUN_AS_NODE=1`) with zero external dependencies or firewall prompts.
 
-## Tech Stack
+## Download Desktop Builds (GitHub Releases)
 
-- **Frontend**: React 19, TypeScript, Vite 6, Tailwind CSS v4, `hls.js`, `lucide-react`
-- **Backend**: Node.js 22, Express 5 (`server.ts`)
-- **Persistence**: Browser `localStorage` (preferences, watchlist, history, reminders, search history, requests) & IndexedDB (cached offline video blobs)
+Automated workflows build only PC/laptop packages (no Android APK) and publish to the **`pc-latest`** GitHub Release:
 
-## Development & Build
+- **Windows**: `MovieStreamBD-Setup.exe` (installer) & `MovieStreamBD-Portable.exe` (single portable file)
+- **Linux**: `MovieStreamBD-Linux.deb` (Ubuntu / Debian / Mint / Pop!_OS) & `MovieStreamBD-Linux.AppImage` (universal Linux)
 
-Works on **Windows**, **Linux**, and **macOS** (Node.js 22+ recommended):
+### Install on Linux
+
+```bash
+# Ubuntu / Debian / Linux Mint / Pop!_OS
+sudo apt install ./MovieStreamBD-Linux.deb
+
+# Any other Linux distro (AppImage)
+chmod +x ./MovieStreamBD-Linux.AppImage
+./MovieStreamBD-Linux.AppImage
+```
+
+## Build Locally from Source
+
+Requires Node.js 22+:
+
+- **Windows `.exe`**: Double-click `build-windows-exe.bat` (outputs to `desktop\release\`)
+- **Linux `.AppImage` & `.deb`**: Run `./build-linux.sh` (outputs to `desktop/release/`)
+
+## Run Directly Without Packaging
 
 ```bash
 npm install
-npm run dev     # Starts Express + Vite dev server on http://0.0.0.0:3000
-npm run lint    # Runs TypeScript type-check and ESLint
-npm run build   # Builds production frontend bundle to dist/
-npm start       # Runs production Express server on port 3000
+npm run dev     # Express + Vite dev server on http://localhost:3000
+npm run lint    # TypeScript type-check & ESLint
+npm run build   # Production frontend bundle
+npm start       # Production server
 ```
 
-### One-Click Launchers (PC / Laptop)
+Or use the one-click launchers:
+- **Windows**: Double-click `start-windows.bat`
+- **Linux**: Run `./start-linux.sh`
 
-- **Windows 10/11**: Double-click `start-windows.bat` to install dependencies, build if needed, start the server, and open `http://localhost:3000`.
-- **Linux / macOS**: Run `./start-linux.sh` to install dependencies, build if needed, start the server, and open your browser.
-- **Install as a Desktop App (PWA)**: Open MovieStream BD in Chrome, Edge, or Brave on Windows, Linux, or macOS and click **Install** in the top bar (or in **Me → Desktop & Laptop App**) to pin it to your taskbar, desktop, or app launcher.
+## Keyboard Shortcuts
 
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+K` (`⌘K`) | Quick Search |
+| `Alt+←` | Navigate Back |
+| `F11` | Toggle Fullscreen |
+| `F5` / `Ctrl+R` | Reload App |
+| `Space` | Play / Pause (Watch player) |
+| `←` / `→` | Seek backward / forward (Watch player) |
+| `F` | Video fullscreen (Watch player) |

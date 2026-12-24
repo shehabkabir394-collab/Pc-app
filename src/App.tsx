@@ -1,5 +1,20 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Bell, Bookmark, Compass, Download, Home, Play, Radio, User, X } from 'lucide-react';
+import {
+  Bell,
+  Bookmark,
+  Clapperboard,
+  Compass,
+  Download,
+  Film,
+  Home,
+  Play,
+  Plus,
+  Radio,
+  Settings,
+  Tv,
+  User,
+  X,
+} from 'lucide-react';
 import type { AppRoute, AppUpdateInfo, MediaItem, NotificationItem } from './types/media';
 import { MovieApiService } from './data/apiService';
 import {
@@ -16,7 +31,7 @@ import {
   resolveApiUrl,
 } from './data/contentRules';
 import { AppStoreProvider, useAppStore } from './data/store';
-import { MovieStreamTopBar } from './components/MovieComponents';
+import { MovieStreamLogoMark, MovieStreamTopBar } from './components/MovieComponents';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { SplashIntro } from './components/SplashIntro';
 import { HomeScreen } from './screens/HomeScreen';
@@ -783,17 +798,20 @@ function MovieStreamShell() {
     };
   }, [goBack, showToast, switchRootTab]);
 
-  // Global Cmd+K / Ctrl+K search shortcut
+  // Global desktop keyboard shortcuts: Ctrl+K / Cmd+K search, Alt+Left back
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setShowSearch((v) => !v);
+      } else if (e.altKey && e.key === 'ArrowLeft') {
+        e.preventDefault();
+        goBack();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [goBack]);
 
   const openWatchItem = useCallback(
     (item: MediaItem) => {
@@ -961,13 +979,204 @@ function MovieStreamShell() {
     },
   ];
 
+  const desktopBrowseLinks: ReadonlyArray<{
+    id: string;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    active: boolean;
+    onClick: () => void;
+  }> = [
+    {
+      id: 'home',
+      label: 'Home',
+      icon: Home,
+      active: currentRoute.name === 'home',
+      onClick: () => switchRootTab({ name: 'home' }),
+    },
+    {
+      id: 'explore',
+      label: kidsMode ? 'Cartoons' : 'Explore Catalog',
+      icon: Compass,
+      active:
+        currentRoute.name === 'catalog' &&
+        (!currentRoute.category || currentRoute.category === '/all' || currentRoute.category === '/genre/animation'),
+      onClick: () =>
+        switchRootTab({
+          name: 'catalog',
+          category: kidsMode ? '/genre/animation' : '/all',
+        }),
+    },
+    ...(kidsMode
+      ? []
+      : [
+          {
+            id: 'movies',
+            label: 'Movies',
+            icon: Film,
+            active: currentRoute.name === 'catalog' && currentRoute.category === '/movies',
+            onClick: () => navigate({ name: 'catalog', category: '/movies' }),
+          },
+          {
+            id: 'series',
+            label: 'Web Series',
+            icon: Tv,
+            active: currentRoute.name === 'catalog' && currentRoute.category === '/drama',
+            onClick: () => navigate({ name: 'catalog', category: '/drama' }),
+          },
+          {
+            id: 'anime',
+            label: 'Anime',
+            icon: Clapperboard,
+            active: currentRoute.name === 'catalog' && currentRoute.category === '/anime',
+            onClick: () => navigate({ name: 'catalog', category: '/anime' }),
+          },
+          {
+            id: 'sports',
+            label: 'Live Sports',
+            icon: Radio,
+            active: currentRoute.name === 'sports',
+            onClick: () => switchRootTab({ name: 'sports' }),
+          },
+          {
+            id: 'reels',
+            label: 'Reels & Trailers',
+            icon: Play,
+            active: currentRoute.name === 'reels',
+            onClick: () => navigate({ name: 'reels' }),
+          },
+        ]),
+  ];
+
+  const desktopLibraryLinks: ReadonlyArray<{
+    id: string;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    active: boolean;
+    onClick: () => void;
+  }> = [
+    {
+      id: 'saved',
+      label: 'Watchlist & Saved',
+      icon: Bookmark,
+      active: currentRoute.name === 'downloads',
+      onClick: () => switchRootTab({ name: 'downloads' }),
+    },
+    {
+      id: 'offline',
+      label: 'Offline Downloads',
+      icon: Download,
+      active: currentRoute.name === 'downloads' && currentRoute.initialTab === 'offline',
+      onClick: () => switchRootTab({ name: 'downloads', initialTab: 'offline' }),
+    },
+    {
+      id: 'settings',
+      label: 'Settings',
+      icon: Settings,
+      active: currentRoute.name === 'account',
+      onClick: () => switchRootTab({ name: 'account' }),
+    },
+  ];
+
   return (
     <div className="min-h-screen cv-liquid-canvas text-cv-text-primary flex">
-      {/* Desktop Left NavigationRail */}
+      {/* Full Desktop Sidebar (Windows / Linux >= 1024px) */}
+      {!isFullscreenRoute && (
+        <aside
+          aria-label="Desktop navigation"
+          className="hidden lg:flex flex-col w-[236px] shrink-0 sticky top-0 h-screen bg-[#060914]/96 border-r border-cv-glass-border z-40"
+        >
+          <div className="h-[64px] px-5 flex items-center gap-2.5 border-b border-cv-glass-border/70 shrink-0">
+            <button
+              type="button"
+              onClick={() => switchRootTab({ name: 'home' })}
+              className="flex items-center gap-2.5 text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-cv-accent-red rounded-lg"
+            >
+              <MovieStreamLogoMark className="w-9 h-7 shrink-0" />
+              <span className="font-display font-extrabold text-[16px] tracking-tight text-white whitespace-nowrap">
+                MovieStream<span className="text-[#E53232]">BD</span>
+              </span>
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto px-3 py-4 space-y-6">
+            <div className="space-y-1">
+              <p className="px-3 pb-1 text-[11px] font-medium text-cv-text-dim">
+                Browse
+              </p>
+              {desktopBrowseLinks.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={item.onClick}
+                    className={`w-full h-10 px-3 rounded-lg flex items-center gap-3 text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                      item.active
+                        ? 'bg-cv-accent-red/16 text-white border border-cv-accent-red/30'
+                        : 'text-cv-text-muted hover:text-white hover:bg-white/[0.05] border border-transparent'
+                    }`}
+                  >
+                    <Icon
+                      className={`w-4 h-4 shrink-0 ${
+                        item.active ? 'text-cv-accent-red-light' : 'text-cv-text-muted'
+                      }`}
+                    />
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="space-y-1 pt-4 border-t border-cv-glass-border/60">
+              <p className="px-3 pb-1 text-[11px] font-medium text-cv-text-dim">
+                Library
+              </p>
+              {desktopLibraryLinks.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={item.onClick}
+                    className={`w-full h-10 px-3 rounded-lg flex items-center gap-3 text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                      item.active
+                        ? 'bg-cv-accent-red/16 text-white border border-cv-accent-red/30'
+                        : 'text-cv-text-muted hover:text-white hover:bg-white/[0.05] border border-transparent'
+                    }`}
+                  >
+                    <Icon
+                      className={`w-4 h-4 shrink-0 ${
+                        item.active ? 'text-cv-accent-red-light' : 'text-cv-text-muted'
+                      }`}
+                    />
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="p-3 border-t border-cv-glass-border/70 space-y-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowRequest(true)}
+              className="w-full h-9 px-3 rounded-lg bg-cv-surface hover:bg-cv-surface-elevated border border-cv-glass-border text-xs font-semibold text-white flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5 text-cv-accent-red-light" />
+              Request a Title
+            </button>
+            <p className="px-1 text-[11px] text-cv-text-dim text-center tabular-nums">
+              Desktop Edition · v{currentNativeVersion}
+            </p>
+          </div>
+        </aside>
+      )}
+
+      {/* Tablet Compact Rail (md–lg) */}
       {!isFullscreenRoute && (
         <aside
           aria-label="Primary navigation"
-          className="hidden md:flex flex-col items-center w-[76px] shrink-0 sticky top-0 h-screen bg-[#060914]/94 border-r border-cv-glass-border py-4 gap-2 z-40"
+          className="hidden md:flex lg:hidden flex-col items-center w-[76px] shrink-0 sticky top-0 h-screen bg-[#060914]/94 border-r border-cv-glass-border py-4 gap-2 z-40"
         >
           {navItems.map((item) => {
             const Icon = item.icon;
@@ -979,11 +1188,11 @@ function MovieStreamShell() {
                 key={item.id}
                 type="button"
                 onClick={item.onClick}
-                className={`relative w-[62px] py-2.5 rounded-2xl flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
+                className={`relative w-[62px] py-2.5 rounded-xl flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
                   item.isAccent
                     ? active
-                      ? 'bg-cv-accent-red-deep text-white shadow-lg shadow-red-900/50'
-                      : 'bg-cv-accent-red/18 text-cv-accent-red-light border border-cv-accent-red/35 hover:bg-cv-accent-red/30'
+                      ? 'bg-cv-accent-red-deep text-white'
+                      : 'bg-cv-accent-red/16 text-cv-accent-red-light border border-cv-accent-red/30 hover:bg-cv-accent-red/25'
                     : active
                       ? 'bg-cv-surface-elevated text-cv-accent-red-light border border-cv-glass-border-strong'
                       : 'text-cv-text-muted hover:text-white hover:bg-cv-surface/70'
@@ -993,11 +1202,6 @@ function MovieStreamShell() {
                 <span className="font-display text-[10px] font-bold leading-none">
                   {item.label}
                 </span>
-                {item.badge && !active && (
-                  <span className="absolute -top-1 -right-0.5 px-1 py-0.5 rounded bg-cv-accent-red-deep text-white font-mono text-[8px] font-bold leading-none">
-                    {item.badge}
-                  </span>
-                )}
               </button>
             );
           })}
@@ -1049,7 +1253,7 @@ function MovieStreamShell() {
                   New update {availableUpdate.latestTag} available
                 </p>
                 <p className="text-[11px] text-cv-text-muted truncate">
-                  Tap Update to download &amp; install the latest APK
+                  Open to download the latest Windows (.exe) or Linux (.AppImage / .deb) release
                 </p>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">

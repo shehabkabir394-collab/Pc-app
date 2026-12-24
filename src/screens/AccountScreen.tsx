@@ -157,19 +157,19 @@ export function AccountScreen({
   const safeUpdateUrl = updateInfo?.apkUrl ? sanitizeMediaUrl(updateInfo.apkUrl) : '';
 
   return (
-    <div className="max-w-4xl mx-auto px-4 md:px-6 py-5 pb-12 space-y-5">
+    <div className="max-w-6xl mx-auto px-4 md:px-6 py-6 pb-12 space-y-5">
       {/* Header + 4-stat grid */}
-      <section className="p-5 rounded-2xl bg-gradient-to-br from-[#190F1A] via-cv-surface to-[#0D1326] border border-cv-glass-border-strong space-y-4">
+      <section className="p-5 rounded-2xl bg-gradient-to-br from-[#190F1A] via-cv-surface to-[#0D1326] border border-cv-glass-border-strong flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div>
           <h1 className="font-display font-extrabold text-xl md:text-2xl text-white">
-            My Library &amp; Settings
+            Library &amp; Desktop Settings
           </h1>
           <p className="text-xs text-cv-text-muted mt-0.5">
-            Synced locally in browser storage
+            Stored locally on this PC (Windows / Linux)
           </p>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 lg:min-w-[420px]">
           {stats.map((s) => (
             <div
               key={s.label}
@@ -183,6 +183,9 @@ export function AccountScreen({
           ))}
         </div>
       </section>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        <div className="lg:col-span-7 space-y-5">
 
       {/* Streaming Preferences */}
       <section className="p-5 rounded-2xl bg-cv-surface border border-cv-glass-border space-y-4">
@@ -575,7 +578,9 @@ export function AccountScreen({
           </button>
         </div>
       </section>
+      </div>
 
+      <div className="lg:col-span-5 space-y-5">
       {/* Watch History */}
       <section className="p-5 rounded-2xl bg-cv-surface border border-cv-glass-border space-y-3">
         <div className="flex items-center justify-between gap-2">
@@ -786,6 +791,8 @@ export function AccountScreen({
           </div>
         )}
       </section>
+      </div>
+      </div>
 
       {/* PIN Setup / Verify Modal */}
       {pinModal && (

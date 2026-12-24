@@ -6816,19 +6816,18 @@ async function createServer() {
   } | null = null;
 
   async function loadGithubReleaseStats() {
-    const rawRepo = cleanStr(process.env.GITHUB_APK_REPO || 'shehabkabir394-collab/moviestreambd-releases', 240)
+    const rawRepo = cleanStr(
+      process.env.GITHUB_PC_REPO || process.env.GITHUB_APK_REPO || 'shehabkabir394-collab/Pc-app',
+      240
+    )
       .replace(/^https?:\/\/(?:www\.)?github\.com\//i, '')
       .replace(/\.git$/i, '')
       .replace(/^\/+|\/+$/g, '');
     const primarySlug = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(rawRepo)
       ? rawRepo
-      : 'shehabkabir394-collab/moviestreambd-releases';
+      : 'shehabkabir394-collab/Pc-app';
     const candidateRepos = Array.from(
-      new Set([
-        primarySlug,
-        'shehabkabir394-collab/moviestreambd-releases',
-        'shehabkabir394-collab/app',
-      ])
+      new Set([primarySlug, 'shehabkabir394-collab/Pc-app'])
     );
 
     if (githubStatsCache && githubStatsCache.repoSlug === primarySlug && githubStatsCache.expiresAt > Date.now()) {
@@ -6863,7 +6862,13 @@ async function createServer() {
         const releases = Array.isArray(listRaw)
           ? listRaw.filter((r: any) => r && typeof r === 'object' && !r.draft)
           : [];
-        const latest = releases[0] as Record<string, any> | undefined;
+        const isDesktopAsset = (a: any) => {
+          const n = typeof a?.name === 'string' ? a.name.toLowerCase() : '';
+          return n.endsWith('.exe') || n.endsWith('.appimage') || n.endsWith('.deb');
+        };
+        const latest = (releases.find((r: any) => Array.isArray(r?.assets) && r.assets.some(isDesktopAsset)) ||
+          releases.find((r: any) => cleanStr(r?.tag_name, 60).toLowerCase() === 'pc-latest') ||
+          releases[0]) as Record<string, any> | undefined;
         const tag = latest ? cleanStr(latest.tag_name, 60) : '';
         if (!latest || !tag) {
           lastReason = 'no_public_release';
@@ -6874,12 +6879,14 @@ async function createServer() {
         let latestApkDownloads = 0;
         const releaseBreakdown: Array<{ tag: string; downloads: number; publishedAt: string }> = [];
 
-        releases.forEach((rel: any, idx: number) => {
+        releases.forEach((rel: any) => {
           const relTag = cleanStr(rel?.tag_name, 60);
           const relAssets = Array.isArray(rel?.assets) ? rel.assets : [];
           let relDownloads = 0;
+          let hasDesktopAsset = false;
           for (const asset of relAssets) {
-            if (typeof asset?.name === 'string' && asset.name.toLowerCase().endsWith('.apk')) {
+            if (isDesktopAsset(asset)) {
+              hasDesktopAsset = true;
               const count = Number(asset.download_count || 0);
               if (Number.isFinite(count) && count > 0) {
                 relDownloads += count;
@@ -6887,8 +6894,8 @@ async function createServer() {
             }
           }
           totalApkDownloads += relDownloads;
-          if (idx === 0) latestApkDownloads = relDownloads;
-          if (relTag) {
+          if (rel === latest) latestApkDownloads = relDownloads;
+          if (relTag && (hasDesktopAsset || relTag.toLowerCase() === 'pc-latest')) {
             releaseBreakdown.push({
               tag: relTag,
               downloads: relDownloads,
@@ -6900,23 +6907,30 @@ async function createServer() {
         const match = tag.match(/-r(\d+)$/) || tag.match(/\.(\d+)$/) || tag.match(/(\d+)$/);
         const buildNumber = match ? parseInt(match[1], 10) || 0 : 0;
         const latestAssets = Array.isArray(latest.assets) ? latest.assets : [];
-        const apkAsset = latestAssets.find(
-          (a: any) => typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.apk')
+        const pcAsset = latestAssets.find(
+          (a: any) =>
+            typeof a?.name === 'string' &&
+            (a.name.toLowerCase().endsWith('setup.exe') || a.name.toLowerCase().endsWith('.exe'))
         );
         const apkUrl =
           directApkOverride && /^https:\/\//i.test(directApkOverride)
             ? directApkOverride
-            : typeof apkAsset?.browser_download_url === 'string' &&
-                apkAsset.browser_download_url.startsWith('https://')
-              ? apkAsset.browser_download_url
-              : `https://github.com/${repoSlug}/releases/latest/download/MovieStreamBD-latest.apk`;
+            : typeof pcAsset?.browser_download_url === 'string' &&
+                pcAsset.browser_download_url.startsWith('https://')
+              ? pcAsset.browser_download_url
+              : `https://github.com/${repoSlug}/releases/tag/${encodeURIComponent(tag)}`;
+
+        const rawNotes = cleanStr(latest.body, 800);
+        const releaseNotes = /android\s+apk/i.test(rawNotes)
+          ? 'Windows (.exe) and Linux (.AppImage / .deb) desktop release.'
+          : rawNotes;
 
         const payload = {
           githubRepo: repoSlug,
           latestTag: tag,
           buildNumber,
           apkUrl,
-          releaseNotes: cleanStr(latest.body, 800),
+          releaseNotes,
           hasUpdate: buildNumber > APP_BUILD_NUMBER,
           totalApkDownloads,
           latestApkDownloads,
@@ -6946,20 +6960,24 @@ async function createServer() {
         if (!atomResp.ok) continue;
         const xml = await atomResp.text();
         if (!xml.includes('<entry>')) continue;
-        const entry = xml.split('<entry>')[1]?.split('</entry>')[0] || '';
+        const entries = xml.split('<entry>').slice(1).map((part) => part.split('</entry>')[0] || '');
+        const entry = entries.find((e) => /\/releases\/tag\/pc-latest(?:["'<\s/?#]|$)/i.test(e)) || entries[0] || '';
         const linkMatch = entry.match(/\/releases\/tag\/([^"'<\s/?#]+)/i);
         const tag = linkMatch?.[1] ? decodeURIComponent(linkMatch[1].trim()) : '';
         if (!tag) continue;
         const match = tag.match(/-r(\d+)$/) || tag.match(/\.(\d+)$/) || tag.match(/(\d+)$/);
         const buildNumber = match ? parseInt(match[1], 10) || 0 : 0;
         const contentMatch = entry.match(/<content[^>]*>([\s\S]*?)<\/content>/i);
-        const releaseNotes = contentMatch
+        const rawNotes = contentMatch
           ? decodeHtmlEntities(contentMatch[1].replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim().slice(0, 800)
           : '';
+        const releaseNotes = /android\s+apk/i.test(rawNotes)
+          ? 'Windows (.exe) and Linux (.AppImage / .deb) desktop release.'
+          : rawNotes;
         const apkUrl =
           directApkOverride && /^https:\/\//i.test(directApkOverride)
             ? directApkOverride
-            : `https://github.com/${repoSlug}/releases/download/${encodeURIComponent(tag)}/MovieStreamBD-latest.apk`;
+            : `https://github.com/${repoSlug}/releases/tag/${encodeURIComponent(tag)}`;
         const payload = {
           githubRepo: repoSlug,
           latestTag: tag,
