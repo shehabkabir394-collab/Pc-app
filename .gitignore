@@ -10,3 +10,7 @@ local.properties
 *.log
 tmp/
 public/assets/aistudio/
+desktop/node_modules/
+desktop/release/
+desktop/app-data/
+desktop/icon.png

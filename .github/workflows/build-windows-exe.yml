@@ -1,0 +1,83 @@
+name: Build Windows EXE
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - 'src/**'
+      - 'public/**'
+      - 'data/**'
+      - 'desktop/**'
+      - 'server.ts'
+      - 'movielinkbd.ts'
+      - 'package.json'
+      - 'vite.config.ts'
+      - 'index.html'
+      - '.github/workflows/build-windows-exe.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-exe-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-exe:
+    name: Build MovieStream BD Windows EXE
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install web dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Build web frontend
+        env:
+          VITE_APP_BUILD_NUMBER: ${{ github.run_number }}
+          VITE_GA_MEASUREMENT_ID: ${{ vars.GA_MEASUREMENT_ID || secrets.GA_MEASUREMENT_ID || 'G-N432BNLMRL' }}
+          RAW_RELEASE_REPO: ${{ vars.APK_RELEASE_REPO || 'shehabkabir394-collab/moviestreambd-releases' }}
+        shell: bash
+        run: |
+          CLEAN_REPO=$(printf '%s' "$RAW_RELEASE_REPO" | sed -E 's#^https?://(www\.)?github\.com/##I; s#\.git$##I; s#^/+|/+$##g')
+          VITE_GITHUB_REPO="$CLEAN_REPO" npm run build
+
+      - name: Prepare desktop app-data and bundle server
+        shell: bash
+        run: |
+          rm -rf desktop/app-data
+          mkdir -p desktop/app-data/data
+          cp -r dist desktop/app-data/dist
+          cp data/mlbd-archive.json.gz desktop/app-data/data/mlbd-archive.json.gz
+          cp public/images/pwa-512x512.png desktop/icon.png
+          npx esbuild server.ts --bundle --platform=node --target=node20 --format=cjs --external:vite --outfile=desktop/app-data/server.cjs
+
+      - name: Install Electron & electron-builder
+        working-directory: desktop
+        run: npm install --legacy-peer-deps
+
+      - name: Build Windows Installer & Portable EXE
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run dist:win
+
+      - name: Upload Windows EXE artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: MovieStreamBD-Windows-EXE
+          path: |
+            desktop/release/MovieStreamBD-Setup.exe
+            desktop/release/MovieStreamBD-Portable.exe
+          if-no-files-found: error
+          retention-days: 30

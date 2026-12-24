@@ -9,11 +9,15 @@ import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web';
 import { fileURLToPath } from 'node:url';
 import { createMovieLinkBdRouter } from './movielinkbd.ts';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const __filename =
+  typeof import.meta.url === 'string' && import.meta.url
+    ? fileURLToPath(import.meta.url)
+    : process.argv[1] || '';
+const __dirname = __filename ? path.dirname(__filename) : process.cwd();
+const APP_ROOT = process.env.MSBD_APP_ROOT || __dirname;
 
 const PORT = process.env.NODE_ENV === 'production' ? Number(process.env.PORT || 3000) : 3000;
-const HOST = '0.0.0.0';
+const HOST = process.env.HOST || '0.0.0.0';
 const UPSTREAM_ORIGIN = 'https://moviestreambd.fun';
 const UPSTREAM_TIMEOUT_MS = 14_000;
 const UPSTREAM_BROWSE_TIMEOUT_MS = 14_000;
@@ -1939,7 +1943,7 @@ const SAMPLE_VIDEOS = [
 ];
 
 function loadArchive(): { items: NormalizedMedia[]; byPath: Map<string, NormalizedMedia> } {
-  const archivePath = path.resolve(__dirname, 'data', 'mlbd-archive.json.gz');
+  const archivePath = path.resolve(APP_ROOT, 'data', 'mlbd-archive.json.gz');
   const byPath = new Map<string, NormalizedMedia>();
   if (!fs.existsSync(archivePath)) return { items: [], byPath };
   try {
@@ -7030,7 +7034,7 @@ async function createServer() {
   });
 
   const isProd = process.env.NODE_ENV === 'production';
-  const distDir = path.resolve(__dirname, 'dist');
+  const distDir = path.resolve(APP_ROOT, 'dist');
 
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');

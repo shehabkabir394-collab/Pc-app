@@ -1,0 +1,56 @@
+{
+  "appId": "com.moviestreambd.desktop",
+  "productName": "MovieStream BD",
+  "copyright": "MovieStream BD",
+  "directories": {
+    "output": "release"
+  },
+  "asar": true,
+  "files": [
+    "main.cjs",
+    "preload.cjs",
+    "package.json",
+    "icon.png"
+  ],
+  "extraResources": [
+    {
+      "from": "app-data",
+      "to": "app-data",
+      "filter": [
+        "**/*"
+      ]
+    }
+  ],
+  "win": {
+    "target": [
+      {
+        "target": "nsis",
+        "arch": [
+          "x64"
+        ]
+      },
+      {
+        "target": "portable",
+        "arch": [
+          "x64"
+        ]
+      }
+    ],
+    "icon": "icon.png",
+    "artifactName": "MovieStreamBD-${version}-${arch}.${ext}"
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "MovieStream BD",
+    "installerIcon": "icon.png",
+    "uninstallerIcon": "icon.png",
+    "installerHeaderIcon": "icon.png",
+    "artifactName": "MovieStreamBD-Setup.exe"
+  },
+  "portable": {
+    "artifactName": "MovieStreamBD-Portable.exe"
+  }
+}
