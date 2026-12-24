@@ -85,12 +85,10 @@ jobs:
 
       - name: Publish Linux packages to GitHub Release
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-        continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.RELEASE_REPO_TOKEN || secrets.GITHUB_TOKEN }}
-          RAW_TARGET_REPO: ${{ vars.APK_RELEASE_REPO || github.repository }}
+          TARGET_REPO: ${{ github.repository }}
         run: |
-          TARGET_REPO=$(printf '%s' "$RAW_TARGET_REPO" | sed -E 's#^https?://(www\.)?github\.com/##I; s#\.git$##I; s#^/+|/+$##g')
           TAG="pc-latest"
           echo "Publishing Linux packages to $TARGET_REPO ($TAG)"
           if gh release view "$TAG" --repo "$TARGET_REPO" >/dev/null 2>&1; then
@@ -106,7 +104,7 @@ jobs:
               --repo "$TARGET_REPO" \
               --title "MovieStream BD PC / Laptop (Windows & Linux)" \
               --notes "Latest desktop builds for Windows (.exe) and Linux (.AppImage & .deb). Automated build #${{ github.run_number }}." \
-              --latest=false || \
+              --latest || \
             gh release upload "$TAG" \
               desktop/release/*.AppImage \
               desktop/release/*.deb \
