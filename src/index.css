@@ -3,21 +3,21 @@
 @font-face {
   font-family: "Plus Jakarta Sans Local";
   src: url("/fonts/plus_jakarta_sans.ttf") format("truetype");
-  font-weight: 100 900;
+  font-weight: 400;
   font-display: swap;
 }
 
 @font-face {
   font-family: "DM Sans Local";
   src: url("/fonts/dm_sans.ttf") format("truetype");
-  font-weight: 100 900;
+  font-weight: 400;
   font-display: swap;
 }
 
 @font-face {
   font-family: "JetBrains Mono Local";
   src: url("/fonts/jetbrains_mono.ttf") format("truetype");
-  font-weight: 100 900;
+  font-weight: 400;
   font-display: swap;
 }
 
@@ -53,6 +53,12 @@
 }
 
 @layer base {
+  html.msbd-linux {
+    --font-display: "Noto Sans", "Ubuntu", "Cantarell", "DejaVu Sans", "Liberation Sans", sans-serif;
+    --font-sans: "Noto Sans", "Ubuntu", "Cantarell", "DejaVu Sans", "Liberation Sans", sans-serif;
+    --font-mono: "Noto Sans Mono", "DejaVu Sans Mono", "Liberation Mono", ui-monospace, monospace;
+  }
+
   html,
   body,
   #root {
@@ -63,7 +69,7 @@
     overflow-x: hidden;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    text-rendering: optimizeLegibility;
+    text-rendering: auto;
   }
 
   h1,

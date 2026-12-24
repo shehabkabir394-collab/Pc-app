@@ -44,8 +44,7 @@ if (isLinux) {
   }
   if (process.env.MSBD_ENABLE_GPU !== '1') {
     app.disableHardwareAcceleration();
-    app.commandLine.appendSwitch('disable-gpu');
-    app.commandLine.appendSwitch('disable-gpu-compositing');
+    app.commandLine.appendSwitch('disable-font-subpixel-positioning');
   }
 } else {
   // Windows keeps full GPU acceleration
@@ -747,7 +746,7 @@ function createMainWindow(port) {
       if (win.isDestroyed() || isQuitting) return;
       win.webContents
         .executeJavaScript(
-          '(() => { const r = document.getElementById("root"); return { count: r ? r.childElementCount : -1, textLen: r ? (r.innerText || "").trim().length : 0, href: location.href }; })()'
+          '(() => { const r = document.getElementById("root"); const cs = r ? getComputedStyle(r) : null; return { count: r ? r.childElementCount : -1, textLen: document.body ? (document.body.innerText || "").trim().length : 0, font: cs ? cs.fontFamily : "", color: cs ? cs.color : "", fonts: document.fonts ? document.fonts.size : 0, href: location.href }; })()'
         )
         .then((info) => {
           writeDebugLog(`DOM CHECK: ${JSON.stringify(info)}`);

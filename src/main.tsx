@@ -71,6 +71,16 @@ class RootErrorBoundary extends React.Component<
   }
 }
 
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  const desktopPlatform = (
+    window as unknown as { MovieStreamDesktop?: { platform?: string } }
+  ).MovieStreamDesktop?.platform;
+  const ua = navigator.userAgent || '';
+  if (desktopPlatform === 'linux' || (/linux/i.test(ua) && !/android/i.test(ua))) {
+    document.documentElement.classList.add('msbd-linux');
+  }
+}
+
 registerSW({ immediate: true });
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
