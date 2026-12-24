@@ -2537,26 +2537,34 @@ export const MovieApiService = {
     const currentBuild =
       desktopInfo?.buildNumber && desktopInfo.buildNumber > 0
         ? desktopInfo.buildNumber
-        : APP_BUILD_NUMBER;
+        : desktopInfo?.version
+          ? parseBuildNum(desktopInfo.version) || APP_BUILD_NUMBER
+          : APP_BUILD_NUMBER;
 
-    // 1) Preferred: local/server endpoint (reads unified desktop-version.json + GitHub cache)
-    const root = await getJson(`/api/app-update?build=${encodeURIComponent(String(currentBuild))}`, 0, true);
+    // 1) Preferred: local/server endpoint (reads unified desktop-version.json directly first)
+    const root = await getJson(
+      `/api/app-update?build=${encodeURIComponent(String(currentBuild))}&ts=${Date.now()}`,
+      0,
+      true
+    );
     if (root && root.update) {
       const u = root.update;
       const buildNumber = Math.floor(num(u, 'buildNumber'));
       const breakdownRaw = Array.isArray(u.releaseBreakdown) ? u.releaseBreakdown : [];
-      const tag = str(u, 'latestTag') || (buildNumber > 0 ? `v1.0.${buildNumber}` : 'pc-latest');
+      const tag = str(u, 'latestTag') || (buildNumber > 0 ? `pc-v1.0.${buildNumber}` : 'pc-latest');
+      const apkUrl = resolveApiUrl(str(u, 'apkUrl') || str(u, 'windowsSetupUrl'));
+      const isValidDesktopUrl = Boolean(apkUrl) && !apkUrl.toLowerCase().endsWith('.apk');
       return {
         latestTag: tag,
-        version: str(u, 'version') || (buildNumber > 0 ? `1.0.${buildNumber}` : tag.replace(/^v/i, '')),
+        version: str(u, 'version') || (buildNumber > 0 ? `1.0.${buildNumber}` : tag.replace(/^(?:pc-|desktop-)?v/i, '')),
         buildNumber,
-        apkUrl: resolveApiUrl(str(u, 'apkUrl') || str(u, 'windowsSetupUrl')),
+        apkUrl,
         windowsSetupUrl: str(u, 'windowsSetupUrl') || undefined,
         windowsPortableUrl: str(u, 'windowsPortableUrl') || undefined,
         linuxAppImageUrl: str(u, 'linuxAppImageUrl') || undefined,
         linuxDebUrl: str(u, 'linuxDebUrl') || undefined,
         releaseNotes: str(u, 'releaseNotes'),
-        hasUpdate: buildNumber > currentBuild,
+        hasUpdate: isValidDesktopUrl && buildNumber > currentBuild,
         githubRepo: str(u, 'githubRepo') || GITHUB_APK_REPO,
         totalApkDownloads: Number.isFinite(Number(u.totalApkDownloads)) ? Number(u.totalApkDownloads) : undefined,
         latestApkDownloads: Number.isFinite(Number(u.latestApkDownloads)) ? Number(u.latestApkDownloads) : undefined,
@@ -2576,23 +2584,25 @@ export const MovieApiService = {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 6_500);
         const resp = await fetch(
-          `https://github.com/${repoSlug}/releases/download/pc-latest/desktop-version.json`,
+          `https://github.com/${repoSlug}/releases/download/pc-latest/desktop-version.json?ts=${Date.now()}`,
           { cache: 'no-store', signal: controller.signal }
         ).finally(() => clearTimeout(timer));
         if (!resp.ok) continue;
         const m = (await resp.json()) as Record<string, any>;
         const buildNumber = Math.max(
           0,
-          Math.floor(Number(m.buildNumber || 0) || parseBuildNum(String(m.tag || m.version || '')))
+          Math.floor(Number(m.buildNumber || 0) || parseBuildNum(String(m.version || m.tag || '')))
         );
-        const tag = String(m.tag || (buildNumber > 0 ? `v1.0.${buildNumber}` : 'pc-latest')).trim();
+        if (buildNumber <= 0) continue;
+        const tag = String(m.tag || `pc-v1.0.${buildNumber}`).trim();
         const baseDl = `https://github.com/${repoSlug}/releases/download/pc-latest`;
         const winSetup = typeof m.windowsSetupUrl === 'string' && m.windowsSetupUrl.startsWith('https://')
           ? m.windowsSetupUrl
           : `${baseDl}/MovieStreamBD-Setup.exe`;
+        const isValidDesktopUrl = !winSetup.toLowerCase().endsWith('.apk');
         return {
           latestTag: tag,
-          version: typeof m.version === 'string' && m.version ? m.version : `1.0.${buildNumber || 1}`,
+          version: typeof m.version === 'string' && m.version ? m.version : `1.0.${buildNumber}`,
           buildNumber,
           apkUrl: winSetup,
           windowsSetupUrl: winSetup,
@@ -2606,7 +2616,7 @@ export const MovieApiService = {
             typeof m.releaseNotes === 'string'
               ? m.releaseNotes.slice(0, 800)
               : 'Unified Windows (.exe) and Linux (.AppImage / .deb) desktop release.',
-          hasUpdate: buildNumber > currentBuild,
+          hasUpdate: isValidDesktopUrl && buildNumber > currentBuild,
           githubRepo: repoSlug,
         };
       } catch {

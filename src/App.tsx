@@ -310,6 +310,15 @@ function MovieStreamShell() {
   const [currentNativeVersion, setCurrentNativeVersion] = useState<string>(APP_VERSION);
   const [updateModalSnoozed, setUpdateModalSnoozed] = useState<boolean>(false);
   const updateRePromptTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const snoozedUpdateTagRef = useRef<string>(
+    (() => {
+      try {
+        return sessionStorage.getItem('msbd_snoozed_update_tag') || '';
+      } catch {
+        return '';
+      }
+    })()
+  );
   const [dismissedUpdateTag, setDismissedUpdateTag] = useState<string>('');
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -471,8 +480,12 @@ function MovieStreamShell() {
           }
           if (info.hasUpdate && info.apkUrl) {
             setAvailableUpdate(info);
-            setUpdateModalSnoozed(false);
-            setDismissedUpdateTag('');
+            if (snoozedUpdateTagRef.current !== info.latestTag) {
+              setUpdateModalSnoozed(false);
+              setDismissedUpdateTag((prev) => (prev === info.latestTag ? prev : ''));
+            } else {
+              setUpdateModalSnoozed(true);
+            }
             if (lastNotifiedUpdateTagRef.current !== info.latestTag) {
               lastNotifiedUpdateTagRef.current = info.latestTag;
               showToast(`Update ${info.latestTag} is ready to install!`);
@@ -483,6 +496,12 @@ function MovieStreamShell() {
           } else {
             setAvailableUpdate(null);
             setUpdateModalSnoozed(false);
+            snoozedUpdateTagRef.current = '';
+            try {
+              sessionStorage.removeItem('msbd_snoozed_update_tag');
+            } catch {
+              // ignore storage errors
+            }
             if (updateRePromptTimerRef.current) {
               clearTimeout(updateRePromptTimerRef.current);
               updateRePromptTimerRef.current = null;
@@ -525,17 +544,23 @@ function MovieStreamShell() {
     };
   }, [showToast]);
 
-  // Re-show the update popup repeatedly after 90s when dismissed on an older version
+  // Remember dismissed version tag for this session instead of interrupting repeatedly every 90s
   const dismissUpdateModal = useCallback(() => {
     setUpdateModalSnoozed(true);
     if (updateRePromptTimerRef.current) {
       clearTimeout(updateRePromptTimerRef.current);
-    }
-    updateRePromptTimerRef.current = setTimeout(() => {
       updateRePromptTimerRef.current = null;
-      setUpdateModalSnoozed(false);
-    }, 90_000);
-  }, []);
+    }
+    const tag = availableUpdate?.latestTag || '';
+    if (tag) {
+      snoozedUpdateTagRef.current = tag;
+      try {
+        sessionStorage.setItem('msbd_snoozed_update_tag', tag);
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }, [availableUpdate?.latestTag]);
 
   const sanitizeRouteForSafety = useCallback(
     (next: AppRoute): AppRoute => {

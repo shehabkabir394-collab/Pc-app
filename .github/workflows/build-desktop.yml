@@ -197,7 +197,8 @@ jobs:
           const buildNumber = Number(process.env.BUILD_NUM || 1);
           const repo = process.env.TARGET_REPO;
           const version = '1.0.' + buildNumber;
-          const tag = 'v' + version;
+          const tag = 'pc-v' + version;
+          const baseDl = 'https://github.com/' + repo + '/releases/download/' + tag;
           const rawMsg = String(process.env.COMMIT_MSG || '').split(/\r?\n/)[0].trim().slice(0, 220);
           const releaseNotes = rawMsg
             ? rawMsg + ' — Unified Windows (.exe) and Linux (.AppImage / .deb) release.'
@@ -209,17 +210,17 @@ jobs:
             publishedAt: new Date().toISOString(),
             releaseNotes,
             githubRepo: repo,
-            windowsSetupUrl: 'https://github.com/' + repo + '/releases/download/pc-latest/MovieStreamBD-Setup.exe',
-            windowsPortableUrl: 'https://github.com/' + repo + '/releases/download/pc-latest/MovieStreamBD-Portable.exe',
-            linuxAppImageUrl: 'https://github.com/' + repo + '/releases/download/pc-latest/MovieStreamBD-Linux.AppImage',
-            linuxDebUrl: 'https://github.com/' + repo + '/releases/download/pc-latest/MovieStreamBD-Linux.deb',
+            windowsSetupUrl: baseDl + '/MovieStreamBD-Setup.exe',
+            windowsPortableUrl: baseDl + '/MovieStreamBD-Portable.exe',
+            linuxAppImageUrl: baseDl + '/MovieStreamBD-Linux.AppImage',
+            linuxDebUrl: baseDl + '/MovieStreamBD-Linux.deb',
           };
           fs.writeFileSync('release-assets/desktop-version.json', JSON.stringify(manifest, null, 2) + '\n');
           EOF
           ls -lh release-assets/
           cat release-assets/desktop-version.json
 
-      - name: Publish to both pc-latest and versioned latest release
+      - name: Publish to both pc-latest and versioned desktop release
         env:
           GH_TOKEN: ${{ secrets.RELEASE_REPO_TOKEN || secrets.GITHUB_TOKEN }}
           TARGET_REPO: ${{ github.repository }}
@@ -227,14 +228,27 @@ jobs:
           COMMIT_MSG: ${{ github.event.head_commit.message }}
         run: |
           VERSION="1.0.${BUILD_NUM}"
-          VERSION_TAG="v${VERSION}"
+          VERSION_TAG="pc-v${VERSION}"
           SHORT_MSG=$(printf '%s' "$COMMIT_MSG" | head -n 1 | cut -c1-180)
-          NOTES="Unified Windows (.exe) and Linux (.AppImage & .deb) desktop release v${VERSION} (build #${BUILD_NUM})."
+          NOTES="Unified Windows (.exe) and Linux (.AppImage & .deb) desktop release ${VERSION_TAG} (build #${BUILD_NUM})."
           if [ -n "$SHORT_MSG" ]; then
             NOTES="${SHORT_MSG}"$'\n\n'"${NOTES}"
           fi
 
-          # 1. Update permanent pc-latest release (all 4 installers + desktop-version.json)
+          # 1. Publish immutable versioned desktop release FIRST (separate from Android v1.0.x tags!)
+          if gh release view "$VERSION_TAG" --repo "$TARGET_REPO" >/dev/null 2>&1; then
+            gh release upload "$VERSION_TAG" release-assets/* --repo "$TARGET_REPO" --clobber
+            gh release edit "$VERSION_TAG" --repo "$TARGET_REPO" \
+              --title "MovieStream BD Desktop v${VERSION} (Windows & Linux)" \
+              --notes "$NOTES"
+          else
+            gh release create "$VERSION_TAG" release-assets/* \
+              --repo "$TARGET_REPO" \
+              --title "MovieStream BD Desktop v${VERSION} (Windows & Linux)" \
+              --notes "$NOTES"
+          fi
+
+          # 2. Update permanent pc-latest release (all 4 installers + desktop-version.json pointing to pc-v${VERSION})
           if gh release view "pc-latest" --repo "$TARGET_REPO" >/dev/null 2>&1; then
             gh release upload "pc-latest" release-assets/* --repo "$TARGET_REPO" --clobber
             gh release edit "pc-latest" --repo "$TARGET_REPO" \
@@ -245,19 +259,4 @@ jobs:
               --repo "$TARGET_REPO" \
               --title "MovieStream BD Desktop v${VERSION} (Windows & Linux)" \
               --notes "$NOTES"
-          fi
-
-          # 2. Publish versioned release and mark it as --latest so both GitHub Releases page & auto-update match
-          if gh release view "$VERSION_TAG" --repo "$TARGET_REPO" >/dev/null 2>&1; then
-            gh release upload "$VERSION_TAG" release-assets/* --repo "$TARGET_REPO" --clobber
-            gh release edit "$VERSION_TAG" --repo "$TARGET_REPO" \
-              --title "MovieStream BD v${VERSION} (Windows & Linux)" \
-              --notes "$NOTES" \
-              --latest
-          else
-            gh release create "$VERSION_TAG" release-assets/* \
-              --repo "$TARGET_REPO" \
-              --title "MovieStream BD v${VERSION} (Windows & Linux)" \
-              --notes "$NOTES" \
-              --latest
           fi
