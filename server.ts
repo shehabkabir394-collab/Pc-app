@@ -7135,6 +7135,25 @@ async function createServer() {
 
   const isProd = process.env.NODE_ENV === 'production';
   const distDir = path.resolve(APP_ROOT, 'dist');
+  const publicDir = path.resolve(APP_ROOT, 'public');
+
+  app.get('/downloads', (_req: Request, res: Response, next) => {
+    const prodFile = path.join(distDir, 'downloads.html');
+    const devFile = path.join(publicDir, 'downloads.html');
+    if (isProd && fs.existsSync(prodFile)) {
+      res.sendFile(prodFile);
+      return;
+    }
+    if (fs.existsSync(devFile)) {
+      res.sendFile(devFile);
+      return;
+    }
+    if (fs.existsSync(prodFile)) {
+      res.sendFile(prodFile);
+      return;
+    }
+    next();
+  });
 
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');

@@ -1,0 +1,461 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Download MovieStream BD — Windows &amp; Linux Desktop App</title>
+  <meta name="description" content="Download MovieStream BD desktop app for Windows 10/11 (.exe) and Linux (.deb &amp; .AppImage). Automatic in-app updates included." />
+  <meta property="og:title" content="Download MovieStream BD — Windows &amp; Linux" />
+  <meta property="og:description" content="Get the latest MovieStream BD installer for Windows (.exe) and Linux (.deb / .AppImage)." />
+  <meta name="theme-color" content="#050711" />
+  <style>
+    :root {
+      --bg: #050711;
+      --surface: #0b1122;
+      --surface-2: #111933;
+      --border: rgba(248, 180, 188, 0.14);
+      --border-strong: rgba(248, 113, 113, 0.35);
+      --text: #f3f5f8;
+      --muted: #98a2b3;
+      --dim: #6e7787;
+      --red: #ef4444;
+      --red-hover: #f87171;
+      --emerald: #00c882;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      line-height: 1.5;
+    }
+    .wrap {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 28px 20px 64px;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding-bottom: 24px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--text);
+      font-weight: 800;
+      font-size: 18px;
+      letter-spacing: -0.02em;
+    }
+    .brand-icon {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: var(--red);
+      display: grid;
+      place-items: center;
+      font-size: 15px;
+      color: #fff;
+      font-weight: 900;
+    }
+    .brand span.accent { color: #e53232; }
+    .top-link {
+      color: var(--muted);
+      text-decoration: none;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 8px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      transition: color 0.15s, border-color 0.15s;
+    }
+    .top-link:hover {
+      color: #fff;
+      border-color: var(--border-strong);
+    }
+    .hero {
+      padding: 48px 0 32px;
+      text-align: center;
+    }
+    .version-line {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      border: 1px solid rgba(0, 200, 130, 0.3);
+      background: rgba(0, 200, 130, 0.1);
+      color: var(--emerald);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      font-weight: 700;
+      margin-bottom: 18px;
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--emerald);
+    }
+    h1 {
+      margin: 0 0 12px;
+      font-size: clamp(28px, 5vw, 44px);
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      line-height: 1.1;
+    }
+    .subtitle {
+      margin: 0 auto 28px;
+      max-width: 560px;
+      color: var(--muted);
+      font-size: 15px;
+    }
+    .primary-cta {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 14px 28px;
+      border-radius: 12px;
+      background: var(--red);
+      color: #fff;
+      text-decoration: none;
+      font-weight: 700;
+      font-size: 15px;
+      transition: background 0.15s, transform 0.12s;
+    }
+    .primary-cta:hover {
+      background: #dc2626;
+      transform: translateY(-1px);
+    }
+    .release-note {
+      margin: 16px auto 0;
+      max-width: 560px;
+      font-size: 12.5px;
+      color: var(--dim);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+      margin-top: 28px;
+    }
+    @media (max-width: 720px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .card.recommended {
+      border-color: var(--border-strong);
+      background: #0d1428;
+    }
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .card h2 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+    }
+    .os-tag {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--emerald);
+    }
+    .card p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 13.5px;
+    }
+    .btn-row {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-top: 4px;
+    }
+    .btn {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 16px;
+      border-radius: 10px;
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 13.5px;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .btn-primary {
+      background: var(--red);
+      color: #fff;
+      border: 1px solid transparent;
+    }
+    .btn-primary:hover { background: #dc2626; }
+    .btn-secondary {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    .btn-secondary:hover {
+      border-color: var(--border-strong);
+      color: #fff;
+    }
+    .meta {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11.5px;
+      opacity: 0.85;
+      white-space: nowrap;
+    }
+    .cmd-box {
+      background: #060914;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11.5px;
+      color: #fca5a5;
+      overflow-x: auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .cmd-box code { white-space: nowrap; }
+    .copy-btn {
+      background: rgba(255,255,255,0.08);
+      border: 1px solid var(--border);
+      color: #fff;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 4px 8px;
+      border-radius: 6px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .copy-btn:hover { background: rgba(255,255,255,0.16); }
+    .notes-box {
+      margin-top: 24px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px 20px;
+    }
+    .notes-box h3 {
+      margin: 0 0 8px;
+      font-size: 14px;
+      font-weight: 700;
+    }
+    .notes-box ul {
+      margin: 0;
+      padding-left: 18px;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.7;
+    }
+    footer {
+      margin-top: 40px;
+      padding-top: 20px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 12.5px;
+      color: var(--dim);
+    }
+    footer a {
+      color: var(--muted);
+      text-decoration: none;
+    }
+    footer a:hover { color: #fff; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <a href="/" class="brand">
+        <span class="brand-icon">&#9654;</span>
+        <span>MovieStream<span class="accent">BD</span></span>
+      </a>
+      <div style="display:flex;gap:10px;">
+        <a href="https://github.com/shehabkabir394-collab/Pc-app/releases/tag/pc-latest" target="_blank" rel="noopener noreferrer" class="top-link">GitHub Releases</a>
+        <a href="/" class="top-link">Open App</a>
+      </div>
+    </header>
+
+    <section class="hero">
+      <div class="version-line">
+        <span class="dot"></span>
+        <span id="version-badge">Latest Release · pc-latest</span>
+      </div>
+      <h1>MovieStream BD for Desktop</h1>
+      <p class="subtitle">
+        Fast, clean, lag-free desktop streaming player for Windows 10/11 and Linux. Both platforms update together automatically inside the app.
+      </p>
+      <a
+        id="primary-dl-btn"
+        class="primary-cta"
+        href="https://github.com/shehabkabir394-collab/Pc-app/releases/download/pc-latest/MovieStreamBD-Setup.exe"
+      >
+        Download for Windows (.exe)
+      </a>
+      <p id="release-note" class="release-note">
+        Always serves the latest Windows (.exe) and Linux (.deb &amp; .AppImage) builds.
+      </p>
+    </section>
+
+    <div class="grid">
+      <article id="card-windows" class="card">
+        <div class="card-head">
+          <h2>Windows 10 / 11</h2>
+          <span id="win-badge" class="os-tag">64-bit (x64)</span>
+        </div>
+        <p>Full desktop app with automatic in-app update popup, taskbar icon, and direct downloads to your Downloads folder.</p>
+        <div class="btn-row">
+          <a
+            id="win-setup-link"
+            class="btn btn-primary"
+            href="https://github.com/shehabkabir394-collab/Pc-app/releases/download/pc-latest/MovieStreamBD-Setup.exe"
+          >
+            <span>Windows Installer (.exe)</span>
+            <span class="meta">Recommended</span>
+          </a>
+          <a
+            id="win-portable-link"
+            class="btn btn-secondary"
+            href="https://github.com/shehabkabir394-collab/Pc-app/releases/download/pc-latest/MovieStreamBD-Portable.exe"
+          >
+            <span>Windows Portable (.exe)</span>
+            <span class="meta">No install</span>
+          </a>
+        </div>
+      </article>
+
+      <article id="card-linux" class="card">
+        <div class="card-head">
+          <h2>Linux</h2>
+          <span id="linux-badge" class="os-tag">64-bit (x64)</span>
+        </div>
+        <p>Native desktop packages for Ubuntu, Debian, Linux Mint, Pop!_OS, Fedora, Arch, and all major Linux distros.</p>
+        <div class="btn-row">
+          <a
+            id="linux-deb-link"
+            class="btn btn-primary"
+            href="https://github.com/shehabkabir394-collab/Pc-app/releases/download/pc-latest/MovieStreamBD-Linux.deb"
+          >
+            <span>Ubuntu / Debian (.deb)</span>
+            <span class="meta">Recommended</span>
+          </a>
+          <a
+            id="linux-appimage-link"
+            class="btn btn-secondary"
+            href="https://github.com/shehabkabir394-collab/Pc-app/releases/download/pc-latest/MovieStreamBD-Linux.AppImage"
+          >
+            <span>Portable (.AppImage)</span>
+            <span class="meta">All distros</span>
+          </a>
+        </div>
+        <div class="cmd-box">
+          <code id="deb-cmd">sudo apt install ./MovieStreamBD-Linux.deb</code>
+          <button class="copy-btn" type="button" data-copy="deb-cmd">Copy</button>
+        </div>
+        <div class="cmd-box">
+          <code id="appimage-cmd">chmod +x MovieStreamBD-Linux.AppImage &amp;&amp; ./MovieStreamBD-Linux.AppImage</code>
+          <button class="copy-btn" type="button" data-copy="appimage-cmd">Copy</button>
+        </div>
+      </article>
+    </div>
+
+    <section class="notes-box">
+      <h3>Install Notes &amp; Shortcuts</h3>
+      <ul>
+        <li><strong>Windows SmartScreen:</strong> If Windows warns on first launch, click <em>More info → Run anyway</em>.</li>
+        <li><strong>Automatic Updates:</strong> Whenever a new version is released, both Windows and Linux apps show an in-app update popup with one-click download.</li>
+        <li><strong>Keyboard Shortcuts:</strong> <code>Ctrl+K</code> Search · <code>Alt+Left</code> Back · <code>F11</code> Fullscreen · <code>F5</code> Reload.</li>
+      </ul>
+    </section>
+
+    <footer>
+      <span>MovieStream BD — Desktop Edition (Windows &amp; Linux)</span>
+      <a href="https://github.com/shehabkabir394-collab/Pc-app/releases" target="_blank" rel="noopener noreferrer">All Releases</a>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      var BASE = 'https://github.com/shehabkabir394-collab/Pc-app/releases/download/pc-latest';
+      var isLinux = /linux/i.test(navigator.userAgent || '') && !/android/i.test(navigator.userAgent || '');
+      var isWin = /win/i.test(navigator.userAgent || '');
+
+      var primaryBtn = document.getElementById('primary-dl-btn');
+      var winCard = document.getElementById('card-windows');
+      var linuxCard = document.getElementById('card-linux');
+      var winBadge = document.getElementById('win-badge');
+      var linuxBadge = document.getElementById('linux-badge');
+
+      if (isLinux) {
+        primaryBtn.href = BASE + '/MovieStreamBD-Linux.deb';
+        primaryBtn.textContent = 'Download for Linux (.deb)';
+        linuxCard.classList.add('recommended');
+        linuxBadge.textContent = 'Detected OS';
+      } else if (isWin) {
+        primaryBtn.href = BASE + '/MovieStreamBD-Setup.exe';
+        primaryBtn.textContent = 'Download for Windows (.exe)';
+        winCard.classList.add('recommended');
+        winBadge.textContent = 'Detected OS';
+      }
+
+      document.querySelectorAll('.copy-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var target = document.getElementById(btn.getAttribute('data-copy'));
+          if (!target || !navigator.clipboard) return;
+          navigator.clipboard.writeText(target.textContent || '').then(function () {
+            var old = btn.textContent;
+            btn.textContent = 'Copied!';
+            setTimeout(function () { btn.textContent = old; }, 1400);
+          });
+        });
+      });
+
+      fetch(BASE + '/desktop-version.json', { cache: 'no-store' })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (m) {
+          if (!m) return;
+          var badge = document.getElementById('version-badge');
+          var note = document.getElementById('release-note');
+          if (m.version && badge) badge.textContent = 'Latest Release · v' + String(m.version).replace(/^v/i, '');
+          if (m.releaseNotes && note) note.textContent = m.releaseNotes;
+          if (m.windowsSetupUrl) document.getElementById('win-setup-link').href = m.windowsSetupUrl;
+          if (m.windowsPortableUrl) document.getElementById('win-portable-link').href = m.windowsPortableUrl;
+          if (m.linuxDebUrl) document.getElementById('linux-deb-link').href = m.linuxDebUrl;
+          if (m.linuxAppImageUrl) document.getElementById('linux-appimage-link').href = m.linuxAppImageUrl;
+          if (isLinux && m.linuxDebUrl) primaryBtn.href = m.linuxDebUrl;
+          if (isWin && m.windowsSetupUrl) primaryBtn.href = m.windowsSetupUrl;
+        })
+        .catch(function () {});
+    })();
+  </script>
+</body>
+</html>

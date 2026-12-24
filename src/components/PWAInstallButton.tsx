@@ -143,7 +143,11 @@ interface PWAInstallButtonProps {
   onShowToast?: (msg: string) => void;
 }
 
-const PC_RELEASE_URL = 'https://github.com/shehabkabir394-collab/Pc-app/releases/tag/pc-latest';
+const PC_BASE_DL = 'https://github.com/shehabkabir394-collab/Pc-app/releases/download/pc-latest';
+const WIN_SETUP_URL = `${PC_BASE_DL}/MovieStreamBD-Setup.exe`;
+const WIN_PORTABLE_URL = `${PC_BASE_DL}/MovieStreamBD-Portable.exe`;
+const LINUX_DEB_URL = `${PC_BASE_DL}/MovieStreamBD-Linux.deb`;
+const LINUX_APPIMAGE_URL = `${PC_BASE_DL}/MovieStreamBD-Linux.AppImage`;
 
 export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   variant = 'header',
@@ -178,7 +182,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
 
   const guideModal = showGuide ? (
     <div
-      className="fixed inset-0 z-[1060] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-[1060] bg-black/82 flex items-center justify-center p-4"
       onClick={() => setShowGuide(false)}
     >
       <div
@@ -186,7 +190,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
         aria-modal="true"
         aria-label="Download Desktop App"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md rounded-2xl bg-cv-surface border border-cv-glass-border-strong p-5 space-y-4 shadow-2xl"
+        className="w-full max-w-md rounded-2xl bg-[#0B1020] border border-cv-glass-border-strong p-5 space-y-4 shadow-2xl"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -212,21 +216,55 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
           </button>
         </div>
 
-        <div className="space-y-2.5 text-xs text-cv-text-muted leading-relaxed">
-          <div className="p-3.5 rounded-xl bg-cv-surface-elevated border border-cv-glass-border space-y-1.5">
+        <div className="space-y-3 text-xs text-cv-text-muted">
+          <div className="p-3.5 rounded-xl bg-cv-surface border border-cv-glass-border space-y-2.5">
             <p className="font-display font-bold text-white">Windows 10 / 11 (.exe)</p>
-            <p>
-              Download <span className="font-mono text-white">MovieStreamBD-Setup.exe</span> (installer) or{' '}
-              <span className="font-mono text-white">MovieStreamBD-Portable.exe</span> (no install required).
-            </p>
+            <div className="grid grid-cols-2 gap-2">
+              <a
+                href={WIN_SETUP_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-cv-accent-red-deep hover:bg-cv-accent-red text-white font-semibold transition-colors"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Setup .exe
+              </a>
+              <a
+                href={WIN_PORTABLE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-cv-surface-elevated hover:bg-white/10 border border-cv-glass-border text-white font-semibold transition-colors"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Portable .exe
+              </a>
+            </div>
           </div>
-          <div className="p-3.5 rounded-xl bg-cv-surface-elevated border border-cv-glass-border space-y-1.5">
+
+          <div className="p-3.5 rounded-xl bg-cv-surface border border-cv-glass-border space-y-2.5">
             <p className="font-display font-bold text-white">Linux (.deb &amp; .AppImage)</p>
-            <p>
-              Ubuntu / Debian / Mint: <span className="font-mono text-cv-accent-red-light">sudo apt install ./MovieStreamBD-Linux.deb</span>
-            </p>
-            <p>
-              Other distros: <span className="font-mono text-cv-accent-red-light">chmod +x MovieStreamBD-Linux.AppImage</span>
+            <div className="grid grid-cols-2 gap-2">
+              <a
+                href={LINUX_DEB_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-cv-accent-red-deep hover:bg-cv-accent-red text-white font-semibold transition-colors"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Ubuntu .deb
+              </a>
+              <a
+                href={LINUX_APPIMAGE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-cv-surface-elevated hover:bg-white/10 border border-cv-glass-border text-white font-semibold transition-colors"
+              >
+                <Download className="w-3.5 h-3.5" />
+                .AppImage
+              </a>
+            </div>
+            <p className="font-mono text-[10.5px] text-cv-text-dim break-all">
+              sudo apt install ./MovieStreamBD-Linux.deb
             </p>
           </div>
         </div>
@@ -240,13 +278,12 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
             Close
           </button>
           <a
-            href={PC_RELEASE_URL}
+            href="/downloads"
             target="_blank"
             rel="noopener noreferrer"
-            className="flex-1 inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-cv-accent-red-deep hover:bg-cv-accent-red text-white font-display text-xs font-bold transition-colors"
+            className="flex-1 inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-cv-surface-elevated hover:bg-white/10 border border-cv-glass-border text-white font-display text-xs font-bold transition-colors"
           >
-            <Download className="w-3.5 h-3.5" />
-            Open PC Releases
+            Open Download Page
           </a>
         </div>
       </div>
