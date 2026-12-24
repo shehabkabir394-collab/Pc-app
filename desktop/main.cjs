@@ -1,6 +1,7 @@
-const { app, BrowserWindow, dialog, Menu, shell, session } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, shell, session } = require('electron');
 const { spawn } = require('node:child_process');
 const http = require('node:http');
+const https = require('node:https');
 const net = require('node:net');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -20,6 +21,257 @@ let splashWindow = null;
 let serverProcess = null;
 let appPort = 0;
 let isQuitting = false;
+let activeUpdateReq = null;
+let activeUpdateFileStream = null;
+let activeUpdatePath = '';
+
+const ALLOWED_UPDATE_HOSTS = new Set([
+  'github.com',
+  'objects.githubusercontent.com',
+  'release-assets.githubusercontent.com',
+  'github-releases.githubusercontent.com',
+]);
+
+function readDesktopBuildInfo() {
+  const version = String(app.getVersion() || '1.0.1').replace(/^v/i, '');
+  const fallbackMatch = version.match(/\.(\d+)$/);
+  const fallbackBuild = fallbackMatch ? parseInt(fallbackMatch[1], 10) || 1 : 1;
+  try {
+    const infoPath = path.join(resolveAppDataRoot(), 'build-info.json');
+    if (fs.existsSync(infoPath)) {
+      const parsed = JSON.parse(fs.readFileSync(infoPath, 'utf8'));
+      const buildNumber = Number(parsed?.buildNumber || 0);
+      return {
+        version: String(parsed?.version || version).replace(/^v/i, ''),
+        buildNumber: Number.isFinite(buildNumber) && buildNumber > 0 ? Math.floor(buildNumber) : fallbackBuild,
+        platform: process.platform,
+      };
+    }
+  } catch {
+    // fall back to app.getVersion()
+  }
+  return { version, buildNumber: fallbackBuild, platform: process.platform };
+}
+
+function isAllowedUpdateUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || ''));
+    if (parsed.protocol !== 'https:') return false;
+    return (
+      ALLOWED_UPDATE_HOSTS.has(parsed.hostname) ||
+      parsed.hostname.endsWith('.githubusercontent.com')
+    );
+  } catch {
+    return false;
+  }
+}
+
+function sendUpdateProgress(payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('msbd:update-progress', payload);
+  }
+}
+
+function cancelActiveUpdateDownload() {
+  if (activeUpdateReq) {
+    try {
+      activeUpdateReq.destroy();
+    } catch {
+      // ignore
+    }
+    activeUpdateReq = null;
+  }
+  if (activeUpdateFileStream) {
+    try {
+      activeUpdateFileStream.destroy();
+    } catch {
+      // ignore
+    }
+    activeUpdateFileStream = null;
+  }
+  if (activeUpdatePath) {
+    try {
+      if (fs.existsSync(activeUpdatePath)) fs.unlinkSync(activeUpdatePath);
+    } catch {
+      // ignore
+    }
+    activeUpdatePath = '';
+  }
+}
+
+function downloadFileWithRedirects(url, destPath, redirectsLeft = 6) {
+  return new Promise((resolve, reject) => {
+    if (!isAllowedUpdateUrl(url)) {
+      reject(new Error('Update URL is not from an allowed GitHub Release host.'));
+      return;
+    }
+    if (redirectsLeft < 0) {
+      reject(new Error('Too many redirects while downloading update.'));
+      return;
+    }
+
+    const req = https.get(
+      url,
+      {
+        headers: {
+          'User-Agent': 'MovieStreamBD-Desktop/' + app.getVersion(),
+          Accept: 'application/octet-stream,*/*',
+        },
+        timeout: 30000,
+      },
+      (res) => {
+        const status = res.statusCode || 0;
+        if ([301, 302, 303, 307, 308].includes(status) && res.headers.location) {
+          res.resume();
+          const nextUrl = new URL(res.headers.location, url).toString();
+          resolve(downloadFileWithRedirects(nextUrl, destPath, redirectsLeft - 1));
+          return;
+        }
+        if (status < 200 || status >= 300) {
+          res.resume();
+          reject(new Error(`Download failed with HTTP ${status}.`));
+          return;
+        }
+
+        const totalBytes = Number(res.headers['content-length'] || 0) || 0;
+        let receivedBytes = 0;
+        let lastEmitAt = 0;
+        const tmpPath = destPath + '.part';
+        activeUpdatePath = tmpPath;
+        const out = fs.createWriteStream(tmpPath);
+        activeUpdateFileStream = out;
+
+        res.on('data', (chunk) => {
+          receivedBytes += chunk.length;
+          const now = Date.now();
+          if (now - lastEmitAt >= 120 || (totalBytes > 0 && receivedBytes >= totalBytes)) {
+            lastEmitAt = now;
+            const percent = totalBytes > 0 ? Math.min(100, Math.round((receivedBytes / totalBytes) * 100)) : -1;
+            sendUpdateProgress({
+              status: 'downloading',
+              receivedBytes,
+              totalBytes,
+              percent,
+            });
+          }
+        });
+
+        res.pipe(out);
+
+        out.on('finish', () => {
+          out.close(() => {
+            activeUpdateReq = null;
+            activeUpdateFileStream = null;
+            try {
+              if (fs.existsSync(destPath)) fs.unlinkSync(destPath);
+              fs.renameSync(tmpPath, destPath);
+              activeUpdatePath = '';
+              resolve(destPath);
+            } catch (err) {
+              reject(err);
+            }
+          });
+        });
+
+        const onErr = (err) => {
+          res.destroy();
+          cancelActiveUpdateDownload();
+          reject(err);
+        };
+        res.on('error', onErr);
+        out.on('error', onErr);
+      }
+    );
+
+    activeUpdateReq = req;
+    req.on('timeout', () => {
+      req.destroy(new Error('Update download timed out.'));
+    });
+    req.on('error', (err) => {
+      cancelActiveUpdateDownload();
+      reject(err);
+    });
+  });
+}
+
+function registerUpdateIpc() {
+  ipcMain.handle('msbd:get-app-info', () => readDesktopBuildInfo());
+
+  ipcMain.handle('msbd:cancel-update-download', () => {
+    cancelActiveUpdateDownload();
+    sendUpdateProgress({ status: 'idle', receivedBytes: 0, totalBytes: 0, percent: 0 });
+    return { ok: true };
+  });
+
+  ipcMain.handle('msbd:download-install-update', async (_event, payload) => {
+    const rawUrl = payload && typeof payload.url === 'string' ? payload.url : '';
+    const rawName = payload && typeof payload.filename === 'string' ? payload.filename : '';
+    if (!isAllowedUpdateUrl(rawUrl)) {
+      return { ok: false, error: 'Invalid update download URL.' };
+    }
+
+    const defaultName =
+      process.platform === 'win32'
+        ? 'MovieStreamBD-Setup.exe'
+        : 'MovieStreamBD-Linux.AppImage';
+    const safeName = path.basename(rawName || defaultName).replace(/[^A-Za-z0-9._-]/g, '_') || defaultName;
+    const updatesDir = path.join(app.getPath('downloads'), 'MovieStreamBD-Updates');
+    try {
+      fs.mkdirSync(updatesDir, { recursive: true });
+    } catch {
+      // ignore if exists
+    }
+    const destPath = path.join(updatesDir, safeName);
+
+    cancelActiveUpdateDownload();
+    sendUpdateProgress({ status: 'downloading', receivedBytes: 0, totalBytes: 0, percent: 0 });
+
+    try {
+      await downloadFileWithRedirects(rawUrl, destPath);
+      sendUpdateProgress({ status: 'installing', receivedBytes: 1, totalBytes: 1, percent: 100 });
+
+      if (process.platform === 'win32') {
+        const installer = spawn(destPath, [], {
+          detached: true,
+          stdio: 'ignore',
+        });
+        installer.unref();
+        setTimeout(() => {
+          isQuitting = true;
+          stopEmbeddedServer();
+          app.quit();
+        }, 700);
+        return { ok: true, filePath: destPath, action: 'launched_installer' };
+      }
+
+      if (safeName.toLowerCase().endsWith('.appimage')) {
+        fs.chmodSync(destPath, 0o755);
+        const child = spawn(destPath, [], {
+          detached: true,
+          stdio: 'ignore',
+        });
+        child.unref();
+        setTimeout(() => {
+          isQuitting = true;
+          stopEmbeddedServer();
+          app.quit();
+        }, 700);
+        return { ok: true, filePath: destPath, action: 'launched_appimage' };
+      }
+
+      // Linux .deb or other installer: open with default OS installer & reveal in folder
+      const openErr = await shell.openPath(destPath);
+      if (openErr) {
+        shell.showItemInFolder(destPath);
+      }
+      return { ok: true, filePath: destPath, action: 'opened_package' };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      sendUpdateProgress({ status: 'error', error: msg, receivedBytes: 0, totalBytes: 0, percent: 0 });
+      return { ok: false, error: msg };
+    }
+  });
+}
 
 const AUTH_POPUP_HOSTS = new Set([
   'accounts.google.com',
@@ -385,6 +637,12 @@ function createMainWindow(port) {
     win.focus();
   });
 
+  win.on('focus', () => {
+    if (!win.isDestroyed()) {
+      win.webContents.send('msbd:window-focused');
+    }
+  });
+
   win.on('closed', () => {
     mainWindow = null;
   });
@@ -404,10 +662,15 @@ app.whenReady().then(async () => {
   buildAppMenu();
   createSplashWindow();
 
-  // Allow video playback without requiring a click for HLS streams
+  // Smooth rendering & fast playback flags for Windows & Linux
   app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+  app.commandLine.appendSwitch('enable-gpu-rasterization');
+  app.commandLine.appendSwitch('enable-zero-copy');
+  app.commandLine.appendSwitch('disable-features', 'Translate,MediaRouter');
 
-  // Ensure standard browser downloads save cleanly to the Windows Downloads folder
+  registerUpdateIpc();
+
+  // Ensure standard browser downloads save cleanly to the Windows/Linux Downloads folder
   session.defaultSession.on('will-download', (_event, item) => {
     const downloadsDir = app.getPath('downloads');
     const safeName = path.basename(item.getFilename() || 'MovieStreamBD-video.mp4');

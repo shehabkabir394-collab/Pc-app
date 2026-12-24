@@ -22,15 +22,44 @@ const _rawRepo = (typeof _viteEnv?.VITE_GITHUB_REPO === 'string' ? _viteEnv.VITE
   .replace(/^\/+|\/+$/g, '');
 export const GITHUB_APK_REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(_rawRepo)
   ? _rawRepo
-  : 'shehabkabir394-collab/moviestreambd-releases';
+  : 'shehabkabir394-collab/Pc-app';
 export const GITHUB_APK_REPOS: ReadonlyArray<string> = Array.from(
-  new Set([
-    GITHUB_APK_REPO,
-    'shehabkabir394-collab/moviestreambd-releases',
-    'shehabkabir394-collab/app',
-  ])
+  new Set([GITHUB_APK_REPO, 'shehabkabir394-collab/Pc-app'])
 );
 export const APP_VERSION = APP_BUILD_NUMBER > 1 ? `1.0.${APP_BUILD_NUMBER}` : '1.0.1';
+
+export interface DesktopUpdateProgress {
+  status: 'idle' | 'downloading' | 'installing' | 'error';
+  receivedBytes: number;
+  totalBytes: number;
+  percent: number;
+  error?: string;
+}
+
+export interface DesktopAppInfo {
+  version: string;
+  buildNumber: number;
+  platform: string;
+}
+
+export interface DesktopBridge {
+  isDesktopApp: boolean;
+  platform: string;
+  getAppInfo?: () => Promise<DesktopAppInfo>;
+  downloadAndInstallUpdate?: (
+    url: string,
+    filename: string
+  ) => Promise<{ ok: boolean; filePath?: string; action?: string; error?: string }>;
+  cancelUpdateDownload?: () => Promise<{ ok: boolean }>;
+  onUpdateProgress?: (cb: (payload: DesktopUpdateProgress) => void) => () => void;
+  onWindowFocused?: (cb: () => void) => () => void;
+}
+
+export function getDesktopBridge(): DesktopBridge | null {
+  if (typeof window === 'undefined') return null;
+  const bridge = (window as unknown as { MovieStreamDesktop?: DesktopBridge }).MovieStreamDesktop;
+  return bridge && bridge.isDesktopApp ? bridge : null;
+}
 
 export const supportedLanguages: ReadonlyArray<[string, string]> = [
   ['en', 'English (EN)'],

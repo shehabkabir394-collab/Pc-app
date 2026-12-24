@@ -6875,6 +6875,31 @@ async function createServer() {
           continue;
         }
 
+        // Check unified desktop-version.json manifest attached to pc-latest (or latest release)
+        const manifestRelease =
+          releases.find((r: any) => cleanStr(r?.tag_name, 60).toLowerCase() === 'pc-latest') || latest;
+        const manifestAsset = (Array.isArray(manifestRelease?.assets) ? manifestRelease.assets : []).find(
+          (a: any) => typeof a?.name === 'string' && a.name.toLowerCase() === 'desktop-version.json'
+        );
+        let manifestData: Record<string, any> | null = null;
+        if (
+          typeof manifestAsset?.browser_download_url === 'string' &&
+          manifestAsset.browser_download_url.startsWith('https://')
+        ) {
+          try {
+            const mResp = await fetch(manifestAsset.browser_download_url, {
+              headers: { 'User-Agent': 'MovieStreamBD-Desktop/1.0' },
+              signal: controller.signal,
+            });
+            if (mResp.ok) {
+              const parsed = await mResp.json();
+              if (parsed && typeof parsed === 'object') manifestData = parsed;
+            }
+          } catch {
+            // fall back to release metadata
+          }
+        }
+
         let totalApkDownloads = 0;
         let latestApkDownloads = 0;
         const releaseBreakdown: Array<{ tag: string; downloads: number; publishedAt: string }> = [];
@@ -6905,31 +6930,62 @@ async function createServer() {
         });
 
         const match = tag.match(/-r(\d+)$/) || tag.match(/\.(\d+)$/) || tag.match(/(\d+)$/);
-        const buildNumber = match ? parseInt(match[1], 10) || 0 : 0;
+        const tagBuildNumber = match ? parseInt(match[1], 10) || 0 : 0;
+        const manifestBuildNumber = Number(manifestData?.buildNumber || 0);
+        const buildNumber =
+          Number.isFinite(manifestBuildNumber) && manifestBuildNumber > 0
+            ? Math.floor(manifestBuildNumber)
+            : tagBuildNumber;
+        const resolvedTag = cleanStr(manifestData?.tag || tag, 60) || tag;
+        const resolvedVersion =
+          cleanStr(manifestData?.version || '', 40).replace(/^v/i, '') ||
+          (buildNumber > 0 ? `1.0.${buildNumber}` : resolvedTag.replace(/^v/i, ''));
+
         const latestAssets = Array.isArray(latest.assets) ? latest.assets : [];
-        const pcAsset = latestAssets.find(
-          (a: any) =>
-            typeof a?.name === 'string' &&
-            (a.name.toLowerCase().endsWith('setup.exe') || a.name.toLowerCase().endsWith('.exe'))
-        );
+        const findAssetUrl = (predicate: (name: string) => boolean) => {
+          const found = latestAssets.find(
+            (a: any) => typeof a?.name === 'string' && predicate(a.name.toLowerCase())
+          );
+          return typeof found?.browser_download_url === 'string' &&
+            found.browser_download_url.startsWith('https://')
+            ? found.browser_download_url
+            : '';
+        };
+        const windowsSetupUrl =
+          cleanStr(manifestData?.windowsSetupUrl || '', 400) ||
+          findAssetUrl((n) => n.endsWith('setup.exe')) ||
+          findAssetUrl((n) => n.endsWith('.exe'));
+        const windowsPortableUrl =
+          cleanStr(manifestData?.windowsPortableUrl || '', 400) ||
+          findAssetUrl((n) => n.includes('portable') && n.endsWith('.exe'));
+        const linuxAppImageUrl =
+          cleanStr(manifestData?.linuxAppImageUrl || '', 400) ||
+          findAssetUrl((n) => n.endsWith('.appimage'));
+        const linuxDebUrl =
+          cleanStr(manifestData?.linuxDebUrl || '', 400) ||
+          findAssetUrl((n) => n.endsWith('.deb'));
+
         const apkUrl =
           directApkOverride && /^https:\/\//i.test(directApkOverride)
             ? directApkOverride
-            : typeof pcAsset?.browser_download_url === 'string' &&
-                pcAsset.browser_download_url.startsWith('https://')
-              ? pcAsset.browser_download_url
-              : `https://github.com/${repoSlug}/releases/tag/${encodeURIComponent(tag)}`;
+            : windowsSetupUrl ||
+              `https://github.com/${repoSlug}/releases/tag/${encodeURIComponent(resolvedTag)}`;
 
-        const rawNotes = cleanStr(latest.body, 800);
+        const rawNotes = cleanStr(manifestData?.releaseNotes || latest.body, 800);
         const releaseNotes = /android\s+apk/i.test(rawNotes)
-          ? 'Windows (.exe) and Linux (.AppImage / .deb) desktop release.'
+          ? 'Unified Windows (.exe) and Linux (.AppImage / .deb) desktop release.'
           : rawNotes;
 
         const payload = {
           githubRepo: repoSlug,
-          latestTag: tag,
+          latestTag: resolvedTag,
+          version: resolvedVersion,
           buildNumber,
           apkUrl,
+          windowsSetupUrl,
+          windowsPortableUrl,
+          linuxAppImageUrl,
+          linuxDebUrl,
           releaseNotes,
           hasUpdate: buildNumber > APP_BUILD_NUMBER,
           totalApkDownloads,
@@ -6953,7 +7009,7 @@ async function createServer() {
         const atomResp = await fetch(`https://github.com/${repoSlug}/releases.atom`, {
           headers: {
             Accept: 'application/atom+xml,application/xml,text/xml;q=0.9,*/*;q=0.8',
-            'User-Agent': 'MovieStreamBD-Web/1.0',
+            'User-Agent': 'MovieStreamBD-Desktop/1.0',
           },
           signal: controller.signal,
         });
@@ -6961,7 +7017,11 @@ async function createServer() {
         const xml = await atomResp.text();
         if (!xml.includes('<entry>')) continue;
         const entries = xml.split('<entry>').slice(1).map((part) => part.split('</entry>')[0] || '');
-        const entry = entries.find((e) => /\/releases\/tag\/pc-latest(?:["'<\s/?#]|$)/i.test(e)) || entries[0] || '';
+        const entry =
+          entries.find((e) => /\/releases\/tag\/v\d+\.\d+\.\d+/i.test(e)) ||
+          entries.find((e) => /\/releases\/tag\/pc-latest(?:["'<\s/?#]|$)/i.test(e)) ||
+          entries[0] ||
+          '';
         const linkMatch = entry.match(/\/releases\/tag\/([^"'<\s/?#]+)/i);
         const tag = linkMatch?.[1] ? decodeURIComponent(linkMatch[1].trim()) : '';
         if (!tag) continue;
@@ -6972,17 +7032,23 @@ async function createServer() {
           ? decodeHtmlEntities(contentMatch[1].replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim().slice(0, 800)
           : '';
         const releaseNotes = /android\s+apk/i.test(rawNotes)
-          ? 'Windows (.exe) and Linux (.AppImage / .deb) desktop release.'
+          ? 'Unified Windows (.exe) and Linux (.AppImage / .deb) desktop release.'
           : rawNotes;
+        const baseDl = `https://github.com/${repoSlug}/releases/download/pc-latest`;
         const apkUrl =
           directApkOverride && /^https:\/\//i.test(directApkOverride)
             ? directApkOverride
-            : `https://github.com/${repoSlug}/releases/tag/${encodeURIComponent(tag)}`;
+            : `${baseDl}/MovieStreamBD-Setup.exe`;
         const payload = {
           githubRepo: repoSlug,
           latestTag: tag,
+          version: buildNumber > 0 ? `1.0.${buildNumber}` : tag.replace(/^v/i, ''),
           buildNumber,
           apkUrl,
+          windowsSetupUrl: `${baseDl}/MovieStreamBD-Setup.exe`,
+          windowsPortableUrl: `${baseDl}/MovieStreamBD-Portable.exe`,
+          linuxAppImageUrl: `${baseDl}/MovieStreamBD-Linux.AppImage`,
+          linuxDebUrl: `${baseDl}/MovieStreamBD-Linux.deb`,
           releaseNotes,
           hasUpdate: buildNumber > APP_BUILD_NUMBER,
           totalApkDownloads: 0,
@@ -7002,8 +7068,13 @@ async function createServer() {
       const fallbackPayload = {
         githubRepo: primarySlug,
         latestTag: `v1.0.${APP_BUILD_NUMBER}`,
+        version: `1.0.${APP_BUILD_NUMBER}`,
         buildNumber: APP_BUILD_NUMBER,
         apkUrl: directApkOverride,
+        windowsSetupUrl: directApkOverride,
+        windowsPortableUrl: '',
+        linuxAppImageUrl: '',
+        linuxDebUrl: '',
         releaseNotes: '',
         hasUpdate: false,
         totalApkDownloads: 0,
@@ -7018,13 +7089,24 @@ async function createServer() {
     return githubStatsCache;
   }
 
-  app.get('/api/app-update', async (_req: Request, res: Response) => {
+  app.get('/api/app-update', async (req: Request, res: Response) => {
     const result = await loadGithubReleaseStats();
     if (!result.payload) {
       res.json({ ok: false, reason: result.reason || 'no_public_release', update: null });
       return;
     }
-    res.json({ ok: true, update: result.payload });
+    const rawCallerBuild = Number(req.query.build || 0);
+    const callerBuild =
+      Number.isFinite(rawCallerBuild) && rawCallerBuild > 0
+        ? Math.floor(rawCallerBuild)
+        : APP_BUILD_NUMBER;
+    res.json({
+      ok: true,
+      update: {
+        ...result.payload,
+        hasUpdate: result.payload.buildNumber > callerBuild,
+      },
+    });
   });
 
   app.get('/api/app-stats', async (_req: Request, res: Response) => {

@@ -23,10 +23,8 @@ import {
 } from './data/backNavigation';
 import {
   APP_VERSION,
-  getNativeCapacitorAppInfo,
+  getDesktopBridge,
   isAdultCategoryPath,
-  isAndroidDevice,
-  isCapacitorNativeApp,
   isKidsBlockedCategoryPath,
   resolveApiUrl,
 } from './data/contentRules';
@@ -435,17 +433,18 @@ function MovieStreamShell() {
       .catch(() => {});
   }, [currentRoute]);
 
-  // Background update check on startup, app resume, and periodic intervals (APK + Android devices)
+  // Auto-check for unified Windows & Linux desktop updates on startup, focus, and every 2 minutes
   useEffect(() => {
-    const shouldAutoCheck = isCapacitorNativeApp() || isAndroidDevice();
-    if (!shouldAutoCheck) return;
+    const bridge = getDesktopBridge();
     let active = true;
 
-    void getNativeCapacitorAppInfo().then((info) => {
-      if (active && info?.version) {
-        setCurrentNativeVersion(info.version.replace(/^v/i, ''));
-      }
-    });
+    if (bridge?.getAppInfo) {
+      void bridge.getAppInfo().then((info) => {
+        if (active && info?.version) {
+          setCurrentNativeVersion(info.version.replace(/^v/i, ''));
+        }
+      });
+    }
 
     const retryTimers: ReturnType<typeof setTimeout>[] = [];
     const scheduleRetry = (attempt: number) => {
@@ -472,12 +471,11 @@ function MovieStreamShell() {
           }
           if (info.hasUpdate && info.apkUrl) {
             setAvailableUpdate(info);
-            // Always re-open the update popup on older versions when check runs on launch/resume
             setUpdateModalSnoozed(false);
             setDismissedUpdateTag('');
             if (lastNotifiedUpdateTagRef.current !== info.latestTag) {
               lastNotifiedUpdateTagRef.current = info.latestTag;
-              showToast(`নতুন আপডেট ${info.latestTag} এসেছে!`);
+              showToast(`Update ${info.latestTag} is ready to install!`);
               void import('./data/googleAnalytics')
                 .then((ga) => ga.trackGaEvent('app_update_available', { latest_tag: info.latestTag }))
                 .catch(() => {});
@@ -496,7 +494,7 @@ function MovieStreamShell() {
         });
     };
 
-    const timer = setTimeout(() => runCheck(true, 0), 600);
+    const timer = setTimeout(() => runCheck(true, 0), 900);
     const periodic = setInterval(() => {
       if (document.visibilityState === 'visible') {
         runCheck(false, 2);
@@ -505,33 +503,13 @@ function MovieStreamShell() {
 
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
-        // Immediately remind older version users whenever they reopen/return to the app
-        setUpdateModalSnoozed(false);
         runCheck(false, 2);
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
-
-    const appPlugin = getCapacitorAppPlugin();
-    let stateHandle: { remove?: () => Promise<void> | void } | null = null;
-    if (appPlugin?.addListener) {
-      Promise.resolve(
-        appPlugin.addListener('appStateChange', (state) => {
-          if (state?.isActive) {
-            setUpdateModalSnoozed(false);
-            runCheck(false, 2);
-          }
-        })
-      )
-        .then((handle) => {
-          if (!active) {
-            void handle?.remove?.();
-          } else {
-            stateHandle = handle;
-          }
-        })
-        .catch(() => {});
-    }
+    const removeFocusListener = bridge?.onWindowFocused?.(() => {
+      runCheck(false, 2);
+    });
 
     return () => {
       active = false;
@@ -543,7 +521,7 @@ function MovieStreamShell() {
         updateRePromptTimerRef.current = null;
       }
       document.removeEventListener('visibilitychange', onVisibility);
-      void stateHandle?.remove?.();
+      removeFocusListener?.();
     };
   }, [showToast]);
 
@@ -1438,7 +1416,7 @@ function MovieStreamShell() {
       {!isFullscreenRoute && (
         <nav
           aria-label="Mobile navigation"
-          className="md:hidden fixed bottom-0 inset-x-0 z-40 h-[66px] bg-[#060914]/95 backdrop-blur-xl border-t border-cv-glass-border px-2 flex items-center justify-around"
+          className="md:hidden fixed bottom-0 inset-x-0 z-40 h-[66px] bg-[#060914] border-t border-cv-glass-border px-2 flex items-center justify-around"
         >
           {navItems.map((item) => {
             const Icon = item.icon;
@@ -1551,7 +1529,7 @@ function MovieStreamShell() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-20 md:bottom-6 right-3 left-3 md:left-auto md:w-[360px] z-[55] p-2.5 rounded-2xl bg-[#0D1326]/96 border border-cv-accent-red/50 shadow-2xl shadow-black/80 backdrop-blur-xl flex items-center gap-3"
+          className="fixed bottom-20 md:bottom-6 right-3 left-3 md:left-auto md:w-[360px] z-[55] p-2.5 rounded-2xl bg-[#0D1326] border border-cv-accent-red/45 shadow-xl shadow-black/70 flex items-center gap-3"
         >
           {resolveApiUrl(latestIncomingAlert.poster) ? (
             <img
@@ -1606,7 +1584,7 @@ function MovieStreamShell() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-[60] max-w-[90vw] px-4 py-2.5 rounded-2xl bg-[#0F172A]/95 border border-cv-glass-border-strong shadow-2xl shadow-black/70 text-xs sm:text-sm font-medium text-white backdrop-blur-md text-center"
+          className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-[60] max-w-[90vw] px-4 py-2.5 rounded-xl bg-[#0F172A] border border-cv-glass-border-strong shadow-xl shadow-black/60 text-xs sm:text-sm font-medium text-white text-center"
         >
           {toast}
         </div>

@@ -25,7 +25,7 @@ import { MovieApiService } from '../data/apiService';
 import {
   APP_VERSION,
   formatDurationMs,
-  getNativeCapacitorAppInfo,
+  getDesktopBridge,
   resolveApiUrl,
   sanitizeMediaUrl,
   supportedLanguages,
@@ -118,11 +118,14 @@ export function AccountScreen({
 
   useEffect(() => {
     let active = true;
-    void getNativeCapacitorAppInfo().then((info) => {
-      if (active && info?.version) {
-        setDisplayVersion(info.version.replace(/^v/i, ''));
-      }
-    });
+    const bridge = getDesktopBridge();
+    if (bridge?.getAppInfo) {
+      void bridge.getAppInfo().then((info) => {
+        if (active && info?.version) {
+          setDisplayVersion(info.version.replace(/^v/i, ''));
+        }
+      });
+    }
     return () => {
       active = false;
       if (versionTapTimerRef.current) clearTimeout(versionTapTimerRef.current);
@@ -839,7 +842,7 @@ export function AccountScreen({
       {/* Permanent Hide Private Zone Confirmation Modal */}
       {showHidePrivateConfirm && (
         <div
-          className="fixed inset-0 z-[1050] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-[1050] bg-black/82 flex items-center justify-center p-4"
           onClick={() => setShowHidePrivateConfirm(false)}
         >
           <div

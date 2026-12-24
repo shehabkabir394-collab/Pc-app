@@ -359,8 +359,13 @@ export interface ApkReleaseDownloadStat {
 
 export interface AppUpdateInfo {
   latestTag: string;
+  version?: string;
   buildNumber: number;
   apkUrl: string;
+  windowsSetupUrl?: string;
+  windowsPortableUrl?: string;
+  linuxAppImageUrl?: string;
+  linuxDebUrl?: string;
   releaseNotes: string;
   hasUpdate: boolean;
   githubRepo?: string;

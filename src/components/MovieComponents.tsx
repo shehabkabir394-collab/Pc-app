@@ -111,7 +111,7 @@ export function MovieStreamTopBar({
   }, [showLangMenu]);
 
   return (
-    <header className="sticky top-0 z-30 w-full bg-[#060914]/95 md:backdrop-blur-xl border-b border-cv-glass-border">
+    <header className="sticky top-0 z-30 w-full bg-[#060914] border-b border-cv-glass-border">
       <div className="px-3 md:px-6 py-2.5 md:py-0 md:h-[64px] flex flex-col justify-center gap-2">
         <div className="flex items-center gap-2.5 md:gap-4 w-full">
           {showBackButton && (
@@ -296,7 +296,7 @@ export function GeneratedPosterFallback({ item }: GeneratedPosterFallbackProps) 
     >
       <div className="absolute inset-0 bg-gradient-to-b from-transparent via-black/25 to-[#050711]/90" />
       <div className="absolute inset-0 flex items-center justify-center">
-        <div className="w-11 h-11 rounded-full bg-white/15 border border-white/35 flex items-center justify-center backdrop-blur-sm">
+        <div className="w-11 h-11 rounded-full bg-black/50 border border-white/30 flex items-center justify-center">
           <Play className="w-5 h-5 text-white fill-white ml-0.5" />
         </div>
       </div>
@@ -351,9 +351,9 @@ export const MoviePosterCard = React.memo(function MoviePosterCard({
       onClick={onClick}
       onMouseEnter={handlePrefetch}
       onFocus={handlePrefetch}
-      className={`group text-left flex flex-col focus-visible:outline-2 focus-visible:outline-cv-accent-red rounded-[14px] cursor-pointer ${className}`}
+      className={`cv-card-contain group text-left flex flex-col focus-visible:outline-2 focus-visible:outline-cv-accent-red rounded-xl cursor-pointer ${className}`}
     >
-      <div className="relative w-full aspect-[2/3] rounded-[12px] overflow-hidden bg-cv-surface border border-cv-glass-border group-hover:border-cv-glass-border-strong transition-colors">
+      <div className="relative w-full aspect-[2/3] rounded-xl overflow-hidden bg-cv-surface border border-cv-glass-border/80 group-hover:border-cv-glass-border-strong transition-colors duration-150">
         {!imgFailed && posterUrl ? (
           <img
             src={posterUrl}
@@ -506,7 +506,7 @@ export function HorizontalScrollRow({
       </button>
       <div
         ref={scrollerRef}
-        className={`flex overflow-x-auto no-scrollbar scroll-smooth px-4 md:px-6 ${className}`}
+        className={`flex overflow-x-auto no-scrollbar px-4 md:px-6 ${className}`}
       >
         {children}
       </div>

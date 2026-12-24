@@ -20,6 +20,7 @@ import type {
 import { getDownloadStreamUrl, isGatewaySource } from '../types/media';
 import {
   APP_BUILD_NUMBER,
+  GITHUB_APK_REPO,
   GITHUB_APK_REPOS,
   canonicalTitleKey,
   decodeHtmlText,
@@ -27,7 +28,7 @@ import {
   exactTitleKey,
   filterItems,
   getApiOrigin,
-  getNativeCapacitorAppInfo,
+  getDesktopBridge,
   getNativeCapacitorHttp,
   isAdultCategoryPath,
   isAdultSectionTitle,
@@ -2525,202 +2526,95 @@ export const MovieApiService = {
   },
 
   async checkForAppUpdate(): Promise<AppUpdateInfo | null> {
-    const nativeInfo = await getNativeCapacitorAppInfo().catch(() => null);
+    const bridge = getDesktopBridge();
+    const desktopInfo = bridge?.getAppInfo
+      ? await bridge.getAppInfo().catch(() => null)
+      : null;
     const parseBuildNum = (tagOrVer: string): number => {
       const m = tagOrVer.match(/-r(\d+)$/) || tagOrVer.match(/\.(\d+)$/) || tagOrVer.match(/(\d+)$/);
       return m ? parseInt(m[1], 10) || 0 : 0;
     };
-    const versionBuild = nativeInfo?.version ? parseBuildNum(nativeInfo.version) : 0;
     const currentBuild =
-      nativeInfo?.build && nativeInfo.build > 0
-        ? nativeInfo.build
-        : versionBuild > 0
-          ? versionBuild
-          : APP_BUILD_NUMBER;
+      desktopInfo?.buildNumber && desktopInfo.buildNumber > 0
+        ? desktopInfo.buildNumber
+        : APP_BUILD_NUMBER;
 
-    const buildInfoFromTag = (
-      tag: string,
-      repoSlug: string,
-      releaseNotes = '',
-      explicitApkUrl = ''
-    ): AppUpdateInfo | null => {
-      const cleanTag = tag.trim();
-      if (!cleanTag) return null;
-      const buildNumber = parseBuildNum(cleanTag);
-      const apkUrl =
-        explicitApkUrl && explicitApkUrl.startsWith('https://')
-          ? explicitApkUrl
-          : `https://github.com/${repoSlug}/releases/download/${encodeURIComponent(cleanTag)}/MovieStreamBD-latest.apk`;
+    // 1) Preferred: local/server endpoint (reads unified desktop-version.json + GitHub cache)
+    const root = await getJson(`/api/app-update?build=${encodeURIComponent(String(currentBuild))}`, 0, true);
+    if (root && root.update) {
+      const u = root.update;
+      const buildNumber = Math.floor(num(u, 'buildNumber'));
+      const breakdownRaw = Array.isArray(u.releaseBreakdown) ? u.releaseBreakdown : [];
+      const tag = str(u, 'latestTag') || (buildNumber > 0 ? `v1.0.${buildNumber}` : 'pc-latest');
       return {
-        latestTag: cleanTag,
+        latestTag: tag,
+        version: str(u, 'version') || (buildNumber > 0 ? `1.0.${buildNumber}` : tag.replace(/^v/i, '')),
         buildNumber,
-        apkUrl: resolveApiUrl(apkUrl),
-        releaseNotes: decodeHtmlText(releaseNotes.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim().slice(0, 800),
+        apkUrl: resolveApiUrl(str(u, 'apkUrl') || str(u, 'windowsSetupUrl')),
+        windowsSetupUrl: str(u, 'windowsSetupUrl') || undefined,
+        windowsPortableUrl: str(u, 'windowsPortableUrl') || undefined,
+        linuxAppImageUrl: str(u, 'linuxAppImageUrl') || undefined,
+        linuxDebUrl: str(u, 'linuxDebUrl') || undefined,
+        releaseNotes: str(u, 'releaseNotes'),
         hasUpdate: buildNumber > currentBuild,
-        githubRepo: repoSlug,
+        githubRepo: str(u, 'githubRepo') || GITHUB_APK_REPO,
+        totalApkDownloads: Number.isFinite(Number(u.totalApkDownloads)) ? Number(u.totalApkDownloads) : undefined,
+        latestApkDownloads: Number.isFinite(Number(u.latestApkDownloads)) ? Number(u.latestApkDownloads) : undefined,
+        releaseBreakdown: breakdownRaw
+          .filter((r: any) => r && typeof r === 'object' && r.tag)
+          .map((r: any) => ({
+            tag: str(r, 'tag'),
+            downloads: Math.max(0, Math.floor(Number(r.downloads || 0))),
+            publishedAt: str(r, 'publishedAt'),
+          })),
       };
-    };
+    }
 
-    const parseGithubRelease = (raw: unknown, repoSlug: string): AppUpdateInfo | null => {
-      if (!raw || typeof raw !== 'object') return null;
-      const rel = raw as Record<string, any>;
-      if (rel.draft) return null;
-      const tag = str(rel, 'tag_name');
-      if (!tag) return null;
-      const assets = arr(rel, 'assets');
-      const apkAsset = assets.find(
-        (a: any) => typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.apk')
-      );
-      const apkUrl =
-        typeof apkAsset?.browser_download_url === 'string' &&
-        apkAsset.browser_download_url.startsWith('https://')
-          ? apkAsset.browser_download_url
-          : '';
-      return buildInfoFromTag(tag, repoSlug, str(rel, 'body'), apkUrl);
-    };
-
-    const parseReleasesAtom = (xml: string, repoSlug: string): AppUpdateInfo | null => {
-      if (!xml || !xml.includes('<entry>')) return null;
-      const entry = xml.split('<entry>')[1]?.split('</entry>')[0] || '';
-      if (!entry) return null;
-      const linkMatch = entry.match(/\/releases\/tag\/([^"'<\s/?#]+)/i);
-      const idMatch = entry.match(/<id>[^<]*\/([^/<\s]+)<\/id>/i);
-      const tag = decodeURIComponent((linkMatch?.[1] || idMatch?.[1] || '').trim());
-      if (!tag) return null;
-      const contentMatch = entry.match(/<content[^>]*>([\s\S]*?)<\/content>/i);
-      const notes = contentMatch ? decodeHtmlText(contentMatch[1]) : '';
-      return buildInfoFromTag(tag, repoSlug, notes);
-    };
-
-    const fetchTextSmart = async (
-      url: string,
-      accept: string,
-      timeoutMs = 7_500
-    ): Promise<{ ok: boolean; status: number; text: string; finalUrl: string } | null> => {
-      const capHttp = getNativeCapacitorHttp();
-      if (capHttp) {
-        try {
-          const res = await capHttp.request({
-            method: 'GET',
-            url,
-            headers: {
-              Accept: accept,
-              'User-Agent': 'MovieStreamBD-Android/1.0',
-            },
-            responseType: 'text',
-            connectTimeout: timeoutMs,
-            readTimeout: timeoutMs + 2_000,
-          });
-          const text = typeof res.data === 'string' ? res.data : JSON.stringify(res.data ?? '');
-          return {
-            ok: res.status >= 200 && res.status < 300,
-            status: res.status,
-            text,
-            finalUrl: String((res as { url?: string }).url || url),
-          };
-        } catch {
-          // fall through to browser fetch
-        }
-      }
+    // 2) Direct GitHub fallback: desktop-version.json manifest in pc-latest
+    for (const repoSlug of GITHUB_APK_REPOS) {
       try {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), timeoutMs);
-        const resp = await fetch(url, {
-          headers: { Accept: accept },
-          cache: 'no-store',
-          signal: controller.signal,
-        }).finally(() => clearTimeout(timer));
-        const text = await resp.text();
-        return { ok: resp.ok, status: resp.status, text, finalUrl: resp.url || url };
+        const timer = setTimeout(() => controller.abort(), 6_500);
+        const resp = await fetch(
+          `https://github.com/${repoSlug}/releases/download/pc-latest/desktop-version.json`,
+          { cache: 'no-store', signal: controller.signal }
+        ).finally(() => clearTimeout(timer));
+        if (!resp.ok) continue;
+        const m = (await resp.json()) as Record<string, any>;
+        const buildNumber = Math.max(
+          0,
+          Math.floor(Number(m.buildNumber || 0) || parseBuildNum(String(m.tag || m.version || '')))
+        );
+        const tag = String(m.tag || (buildNumber > 0 ? `v1.0.${buildNumber}` : 'pc-latest')).trim();
+        const baseDl = `https://github.com/${repoSlug}/releases/download/pc-latest`;
+        const winSetup = typeof m.windowsSetupUrl === 'string' && m.windowsSetupUrl.startsWith('https://')
+          ? m.windowsSetupUrl
+          : `${baseDl}/MovieStreamBD-Setup.exe`;
+        return {
+          latestTag: tag,
+          version: typeof m.version === 'string' && m.version ? m.version : `1.0.${buildNumber || 1}`,
+          buildNumber,
+          apkUrl: winSetup,
+          windowsSetupUrl: winSetup,
+          windowsPortableUrl:
+            typeof m.windowsPortableUrl === 'string' ? m.windowsPortableUrl : `${baseDl}/MovieStreamBD-Portable.exe`,
+          linuxAppImageUrl:
+            typeof m.linuxAppImageUrl === 'string' ? m.linuxAppImageUrl : `${baseDl}/MovieStreamBD-Linux.AppImage`,
+          linuxDebUrl:
+            typeof m.linuxDebUrl === 'string' ? m.linuxDebUrl : `${baseDl}/MovieStreamBD-Linux.deb`,
+          releaseNotes:
+            typeof m.releaseNotes === 'string'
+              ? m.releaseNotes.slice(0, 800)
+              : 'Unified Windows (.exe) and Linux (.AppImage / .deb) desktop release.',
+          hasUpdate: buildNumber > currentBuild,
+          githubRepo: repoSlug,
+        };
       } catch {
-        return null;
-      }
-    };
-
-    const fetchRepoLatest = async (repoSlug: string): Promise<AppUpdateInfo | null> => {
-      // 1) GitHub REST API (gives full release notes & exact asset URL when not rate-limited)
-      const apiRes = await fetchTextSmart(
-        `https://api.github.com/repos/${repoSlug}/releases/latest`,
-        'application/vnd.github+json',
-        6_500
-      );
-      if (apiRes?.ok && apiRes.text) {
-        try {
-          const parsed = parseGithubRelease(JSON.parse(apiRes.text), repoSlug);
-          if (parsed) return parsed;
-        } catch {
-          // fall through to Atom feed
-        }
-      }
-
-      // 2) Zero-rate-limit GitHub Releases Atom feed (works reliably on mobile CGNAT IPs)
-      const atomRes = await fetchTextSmart(
-        `https://github.com/${repoSlug}/releases.atom`,
-        'application/atom+xml,application/xml,text/xml;q=0.9,*/*;q=0.8',
-        7_500
-      );
-      if (atomRes?.ok && atomRes.text) {
-        const parsedAtom = parseReleasesAtom(atomRes.text, repoSlug);
-        if (parsedAtom) return parsedAtom;
-      }
-
-      // 3) Zero-rate-limit releases/latest redirect/HTML fallback
-      const latestPage = await fetchTextSmart(
-        `https://github.com/${repoSlug}/releases/latest`,
-        'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
-        7_500
-      );
-      if (latestPage?.ok) {
-        const urlTag = latestPage.finalUrl.match(/\/releases\/tag\/([^/?#]+)/i)?.[1];
-        const htmlTag =
-          latestPage.text.match(/property=["']og:url["'][^>]*content=["'][^"']*\/releases\/tag\/([^"'/?#]+)/i)?.[1] ||
-          latestPage.text.match(/\/releases\/tag\/(v\d+\.\d+\.\d+(?:-r\d+)?)/i)?.[1];
-        const tag = decodeURIComponent((urlTag || htmlTag || '').trim());
-        if (tag) {
-          const parsedPage = buildInfoFromTag(tag, repoSlug);
-          if (parsedPage) return parsedPage;
-        }
-      }
-
-      return null;
-    };
-
-    const candidates: AppUpdateInfo[] = [];
-    for (const repoSlug of GITHUB_APK_REPOS) {
-      const found = await fetchRepoLatest(repoSlug);
-      if (found) {
-        candidates.push(found);
-        if (found.hasUpdate) break;
+        // try next repo
       }
     }
 
-    if (candidates.length > 0) {
-      candidates.sort((a, b) => b.buildNumber - a.buildNumber);
-      return candidates[0];
-    }
-
-    const root = await getJson('/api/app-update', 0, true);
-    if (!root || !root.update) return null;
-    const u = root.update;
-    const buildNumber = Math.floor(num(u, 'buildNumber'));
-    const breakdownRaw = Array.isArray(u.releaseBreakdown) ? u.releaseBreakdown : [];
-    return {
-      latestTag: str(u, 'latestTag'),
-      buildNumber,
-      apkUrl: resolveApiUrl(str(u, 'apkUrl')),
-      releaseNotes: str(u, 'releaseNotes'),
-      hasUpdate: buildNumber > currentBuild,
-      githubRepo: str(u, 'githubRepo') || undefined,
-      totalApkDownloads: Number.isFinite(Number(u.totalApkDownloads)) ? Number(u.totalApkDownloads) : undefined,
-      latestApkDownloads: Number.isFinite(Number(u.latestApkDownloads)) ? Number(u.latestApkDownloads) : undefined,
-      releaseBreakdown: breakdownRaw
-        .filter((r: any) => r && typeof r === 'object' && r.tag)
-        .map((r: any) => ({
-          tag: str(r, 'tag'),
-          downloads: Math.max(0, Math.floor(Number(r.downloads || 0))),
-          publishedAt: str(r, 'publishedAt'),
-        })),
-    };
+    return null;
   },
 
   async getAppReleaseStats(): Promise<{

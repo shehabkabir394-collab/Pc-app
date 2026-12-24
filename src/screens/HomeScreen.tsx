@@ -1052,10 +1052,10 @@ function HeroSpotlightCarousel({
                       onClick={() => {
                         if (!didSwipeRef.current) onToggleSave(slide);
                       }}
-                      className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl font-display font-bold text-sm border backdrop-blur-md transition-colors cursor-pointer ${
+                      className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl font-display font-bold text-sm border transition-colors cursor-pointer ${
                         isSaved
                           ? 'bg-cv-emerald/20 border-cv-emerald/50 text-cv-emerald'
-                          : 'bg-white/10 hover:bg-white/18 border-white/25 text-white'
+                          : 'bg-black/55 hover:bg-black/75 border-white/25 text-white'
                       }`}
                     >
                       {isSaved ? <Check className="w-4 h-4" /> : <Bookmark className="w-4 h-4" />}
@@ -1071,7 +1071,7 @@ function HeroSpotlightCarousel({
 
       {/* Slide counter pill */}
       {slides.length > 1 && (
-        <div className="absolute top-3.5 right-3.5 z-20 px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-sm border border-white/15 font-mono text-[10px] font-semibold text-white/90 tabular-nums pointer-events-none">
+        <div className="absolute top-3.5 right-3.5 z-20 px-2.5 py-1 rounded-md bg-black/70 border border-white/15 font-mono text-[10px] font-semibold text-white/90 tabular-nums pointer-events-none">
           {safeIdx + 1} / {slides.length}
         </div>
       )}
@@ -1083,7 +1083,7 @@ function HeroSpotlightCarousel({
             type="button"
             aria-label="Previous spotlight"
             onClick={() => setIndex((prev) => (prev - 1 + slides.length) % slides.length)}
-            className="hidden sm:flex absolute left-3 top-1/2 -translate-y-1/2 z-20 w-9 h-9 rounded-full bg-black/50 hover:bg-cv-accent-red-deep border border-white/20 text-white items-center justify-center backdrop-blur-sm transition-colors cursor-pointer"
+            className="hidden sm:flex absolute left-3 top-1/2 -translate-y-1/2 z-20 w-9 h-9 rounded-full bg-black/65 hover:bg-cv-accent-red-deep border border-white/20 text-white items-center justify-center transition-colors cursor-pointer"
           >
             <ChevronLeft className="w-5 h-5" />
           </button>
@@ -1091,7 +1091,7 @@ function HeroSpotlightCarousel({
             type="button"
             aria-label="Next spotlight"
             onClick={() => setIndex((prev) => (prev + 1) % slides.length)}
-            className="hidden sm:flex absolute right-3 top-1/2 -translate-y-1/2 z-20 w-9 h-9 rounded-full bg-black/50 hover:bg-cv-accent-red-deep border border-white/20 text-white items-center justify-center backdrop-blur-sm transition-colors cursor-pointer"
+            className="hidden sm:flex absolute right-3 top-1/2 -translate-y-1/2 z-20 w-9 h-9 rounded-full bg-black/65 hover:bg-cv-accent-red-deep border border-white/20 text-white items-center justify-center transition-colors cursor-pointer"
           >
             <ChevronRight className="w-5 h-5" />
           </button>

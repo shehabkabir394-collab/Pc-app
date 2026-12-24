@@ -61,6 +61,9 @@
     color: #f3f5f8;
     font-family: var(--font-sans);
     overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
   }
 
   h1,
@@ -78,42 +81,42 @@
 
 .cv-liquid-canvas {
   background-color: #050711;
-  background-image:
-    radial-gradient(ellipse 65% 45% at 16% 4%, rgba(248, 113, 113, 0.14), transparent 70%),
-    radial-gradient(ellipse 55% 40% at 88% 22%, rgba(251, 113, 133, 0.09), transparent 70%),
-    linear-gradient(180deg, #050711 0%, #070c1c 50%, #03050c 100%);
-  background-attachment: scroll;
+  background-image: linear-gradient(180deg, #060914 0%, #050711 100%);
 }
 
 .cv-perf-shelf {
   content-visibility: auto;
   contain-intrinsic-size: 290px;
+  contain: layout style;
+}
+
+.cv-card-contain {
+  contain: layout style paint;
 }
 
 /* Hide scrollbars cleanly for horizontal shelves */
 .no-scrollbar {
   scrollbar-width: none;
   -ms-overflow-style: none;
-  -webkit-overflow-scrolling: touch;
 }
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
 
-/* Subtle dark scrollbar for main container */
+/* Subtle crisp desktop scrollbar */
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
 }
 ::-webkit-scrollbar-track {
-  background: #050711;
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(248, 180, 188, 0.18);
+  background: rgba(148, 163, 184, 0.22);
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(248, 113, 113, 0.4);
+  background: rgba(248, 113, 113, 0.48);
 }
 
 /* Custom range input for video scrub slider */
