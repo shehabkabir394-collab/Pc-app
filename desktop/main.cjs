@@ -11,6 +11,10 @@ if (!gotLock) {
   process.exit(0);
 }
 
+if (process.platform === 'linux' && typeof app.setDesktopName === 'function') {
+  app.setDesktopName('moviestream-bd.desktop');
+}
+
 let mainWindow = null;
 let splashWindow = null;
 let serverProcess = null;

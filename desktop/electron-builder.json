@@ -52,5 +52,42 @@
   },
   "portable": {
     "artifactName": "MovieStreamBD-Portable.exe"
+  },
+  "linux": {
+    "target": [
+      {
+        "target": "AppImage",
+        "arch": [
+          "x64"
+        ]
+      },
+      {
+        "target": "deb",
+        "arch": [
+          "x64"
+        ]
+      }
+    ],
+    "icon": "icon.png",
+    "category": "AudioVideo;Video;",
+    "maintainer": "MovieStream BD",
+    "synopsis": "Movies, dramas, and live sports desktop app"
+  },
+  "appImage": {
+    "artifactName": "MovieStreamBD-Linux.AppImage"
+  },
+  "deb": {
+    "artifactName": "MovieStreamBD-Linux.deb",
+    "depends": [
+      "libgtk-3-0",
+      "libnotify4",
+      "libnss3",
+      "libxss1",
+      "libxtst6",
+      "xdg-utils",
+      "libatspi2.0-0",
+      "libuuid1",
+      "libsecret-1-0"
+    ]
   }
 }
