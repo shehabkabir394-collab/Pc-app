@@ -19,7 +19,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: windows-exe-${{ github.ref }}
@@ -84,3 +84,32 @@ jobs:
             desktop/release/*.exe
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish Windows EXE to GitHub Release
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_REPO_TOKEN || secrets.GITHUB_TOKEN }}
+          RAW_TARGET_REPO: ${{ vars.APK_RELEASE_REPO || github.repository }}
+        shell: bash
+        run: |
+          TARGET_REPO=$(printf '%s' "$RAW_TARGET_REPO" | sed -E 's#^https?://(www\.)?github\.com/##I; s#\.git$##I; s#^/+|/+$##g')
+          TAG="pc-latest"
+          echo "Publishing Windows EXE files to $TARGET_REPO ($TAG)"
+          if gh release view "$TAG" --repo "$TARGET_REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              desktop/release/*.exe \
+              --repo "$TARGET_REPO" \
+              --clobber
+          else
+            gh release create "$TAG" \
+              desktop/release/*.exe \
+              --repo "$TARGET_REPO" \
+              --title "MovieStream BD PC / Laptop (Windows & Linux)" \
+              --notes "Latest desktop builds for Windows (.exe) and Linux (.AppImage & .deb). Automated build #${{ github.run_number }}." \
+              --latest=false || \
+            gh release upload "$TAG" \
+              desktop/release/*.exe \
+              --repo "$TARGET_REPO" \
+              --clobber
+          fi

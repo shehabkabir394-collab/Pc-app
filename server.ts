@@ -7042,6 +7042,28 @@ async function createServer() {
       server: { middlewareMode: true, hmr: false, ws: false, allowedHosts: true },
       appType: 'spa',
     });
+    app.get('/@vite/client', async (_req: Request, res: Response, next) => {
+      try {
+        const result = await vite.transformRequest('/@vite/client');
+        if (result?.code && result.code.includes('transport.connect(createHMRHandler(handleMessage));')) {
+          res.type('application/javascript');
+          res.setHeader('Cache-Control', 'no-cache');
+          res.send(
+            result.code
+              .replace(
+                'transport.connect(createHMRHandler(handleMessage));',
+                '/* HMR WebSocket disabled */'
+              )
+              .replace('throw new Error("send was called before connect");', 'return;')
+              .replace('throw new Error("invoke was called before connect");', 'return;')
+          );
+          return;
+        }
+      } catch {
+        // Fall through to Vite's default middleware handler
+      }
+      next();
+    });
     app.use(vite.middlewares);
   } else if (fs.existsSync(distDir)) {
     app.use(express.static(distDir, { maxAge: '1d' }));
