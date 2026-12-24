@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, shell, session } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, powerSaveBlocker, shell, session } = require('electron');
 const { spawn } = require('node:child_process');
 const http = require('node:http');
 const https = require('node:https');
@@ -33,17 +33,22 @@ app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.commandLine.appendSwitch('disable-features', 'Translate,MediaRouter');
 
 if (isLinux) {
-  // Force X11/XWayland + pure CPU compositing on Linux.
-  // Electron 35's native Wayland backend + disableHardwareAcceleration() or GPU rasterization/zero-copy
-  // causes blank/invisible-text windows and broken maximize/fullscreen on many Linux desktops.
+  // Keep X11/XWayland for reliable fullscreen/maximize across Linux desktops,
+  // and enable GPU compositing + VA-API video decoding so HD video playback stays smooth.
+  // Users on VMs or broken GPU drivers can opt out with MSBD_DISABLE_GPU=1.
   app.commandLine.appendSwitch('ozone-platform', 'x11');
   app.commandLine.appendSwitch('disable-gpu-sandbox');
   app.commandLine.appendSwitch('disable-dev-shm-usage');
+  app.commandLine.appendSwitch('ignore-gpu-blocklist');
   if (process.env.MSBD_SANDBOX !== '1') {
     app.commandLine.appendSwitch('no-sandbox');
   }
-  if (process.env.MSBD_ENABLE_GPU !== '1') {
+  if (process.env.MSBD_DISABLE_GPU === '1') {
     app.disableHardwareAcceleration();
+    app.commandLine.appendSwitch('disable-font-subpixel-positioning');
+  } else {
+    app.commandLine.appendSwitch('enable-gpu-rasterization');
+    app.commandLine.appendSwitch('enable-features', 'VaapiVideoDecodeLinuxGL,VaapiVideoDecoder');
     app.commandLine.appendSwitch('disable-font-subpixel-positioning');
   }
 } else {
@@ -848,18 +853,705 @@ app.on('child-process-gone', (_event, details) => {
   }
 });
 
+// --- Native PC Download Manager (Windows & Linux) ---
+const DM_MAX_HISTORY = 120;
+const DM_WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
+let pcDownloadDir = '';
+let pcDownloads = [];
+const activeDownloadItems = new Map();
+const downloadSpeedState = new Map();
+const pendingDownloadMeta = new Map();
+const autoResumeAttempts = new Map();
+const autoResumeTimers = new Map();
+const lastProgressCheckpoint = new Map();
+let powerBlockerId = null;
+let lastDmBroadcastAt = 0;
+let lastDmPersistAt = 0;
+
+function clearAutoResumeTimer(id) {
+  const timer = autoResumeTimers.get(id);
+  if (timer) {
+    clearTimeout(timer);
+    autoResumeTimers.delete(id);
+  }
+}
+
+function updatePowerSaveBlocker() {
+  const hasActive = pcDownloads.some((it) => it.status === 'downloading');
+  try {
+    if (hasActive) {
+      if (powerBlockerId === null || !powerSaveBlocker.isStarted(powerBlockerId)) {
+        powerBlockerId = powerSaveBlocker.start('prevent-app-suspension');
+      }
+    } else if (powerBlockerId !== null) {
+      if (powerSaveBlocker.isStarted(powerBlockerId)) {
+        powerSaveBlocker.stop(powerBlockerId);
+      }
+      powerBlockerId = null;
+    }
+  } catch {
+    // ignore powerSaveBlocker failures on unsupported Linux environments
+  }
+}
+
+function releasePowerSaveBlocker() {
+  for (const timer of autoResumeTimers.values()) clearTimeout(timer);
+  autoResumeTimers.clear();
+  try {
+    if (powerBlockerId !== null && powerSaveBlocker.isStarted(powerBlockerId)) {
+      powerSaveBlocker.stop(powerBlockerId);
+    }
+  } catch {
+    // ignore
+  }
+  powerBlockerId = null;
+}
+
+function getDmStatePath() {
+  return path.join(app.getPath('userData'), 'pc-downloads.json');
+}
+
+function getDefaultDownloadDir() {
+  try {
+    return app.getPath('downloads');
+  } catch {
+    return app.getPath('home');
+  }
+}
+
+function getDownloadDir() {
+  if (pcDownloadDir && typeof pcDownloadDir === 'string') {
+    try {
+      fs.mkdirSync(pcDownloadDir, { recursive: true });
+      return pcDownloadDir;
+    } catch {
+      // fall back to default Downloads folder
+    }
+  }
+  const fallback = getDefaultDownloadDir();
+  try {
+    fs.mkdirSync(fallback, { recursive: true });
+  } catch {
+    // ignore
+  }
+  return fallback;
+}
+
+function isAllowedPcDownloadUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || ''));
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeDownloadFilename(rawName, fallback = 'MovieStreamBD-video.mp4') {
+  const base = path.basename(String(rawName || fallback));
+  let cleaned = base
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^[.\s]+|[.\s]+$/g, '')
+    .trim();
+  if (!cleaned || DM_WINDOWS_RESERVED.test(cleaned)) {
+    cleaned = fallback;
+  }
+  if (cleaned.length > 160) {
+    const ext = path.extname(cleaned).slice(0, 12);
+    const stem = cleaned.slice(0, 160 - ext.length).trim();
+    cleaned = `${stem}${ext}`;
+  }
+  return cleaned;
+}
+
+function resolveUniqueSavePath(dir, filename, excludeId = '') {
+  const safeName = sanitizeDownloadFilename(filename);
+  const ext = path.extname(safeName);
+  const stem = ext ? safeName.slice(0, -ext.length) : safeName;
+  const reservedPaths = new Set();
+  for (const rec of pcDownloads) {
+    if (rec.id !== excludeId && rec.savePath && (rec.status === 'downloading' || rec.status === 'paused')) {
+      reservedPaths.add(path.resolve(rec.savePath).toLowerCase());
+    }
+  }
+  for (let i = 0; i < 500; i++) {
+    const candidateName = i === 0 ? safeName : `${stem} (${i})${ext}`;
+    const candidatePath = path.join(dir, candidateName);
+    const normalized = path.resolve(candidatePath).toLowerCase();
+    if (!reservedPaths.has(normalized) && !fs.existsSync(candidatePath)) {
+      return candidatePath;
+    }
+  }
+  return path.join(dir, `${stem}-${Date.now()}${ext}`);
+}
+
+function serializePcDownloads() {
+  return {
+    downloadDir: getDownloadDir(),
+    items: pcDownloads.map((item) => ({
+      id: item.id,
+      url: item.url,
+      title: item.title,
+      filename: item.filename,
+      savePath: item.savePath,
+      poster: item.poster || '',
+      quality: item.quality || '',
+      status: item.status,
+      receivedBytes: item.receivedBytes || 0,
+      totalBytes: item.totalBytes || 0,
+      speedBps: item.speedBps || 0,
+      canResume: Boolean(item.canResume),
+      error: item.error || '',
+      createdAt: item.createdAt || Date.now(),
+      updatedAt: item.updatedAt || Date.now(),
+    })),
+  };
+}
+
+function persistPcDownloads(force = false) {
+  const now = Date.now();
+  if (!force && now - lastDmPersistAt < 1500) return;
+  lastDmPersistAt = now;
+  try {
+    const statePath = getDmStatePath();
+    fs.mkdirSync(path.dirname(statePath), { recursive: true });
+    const trimmed = pcDownloads.slice(0, DM_MAX_HISTORY).map((item) => ({
+      ...item,
+      speedBps: 0,
+      canResume: false,
+    }));
+    const tmpPath = `${statePath}.tmp`;
+    fs.writeFileSync(
+      tmpPath,
+      JSON.stringify({ downloadDir: pcDownloadDir || getDefaultDownloadDir(), items: trimmed }, null, 2),
+      'utf8'
+    );
+    fs.renameSync(tmpPath, statePath);
+  } catch {
+    // ignore persistence errors
+  }
+}
+
+function loadPcDownloads() {
+  try {
+    const statePath = getDmStatePath();
+    if (!fs.existsSync(statePath)) return;
+    const raw = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+    if (raw && typeof raw.downloadDir === 'string' && raw.downloadDir.trim()) {
+      pcDownloadDir = raw.downloadDir.trim();
+    }
+    if (Array.isArray(raw?.items)) {
+      pcDownloads = raw.items
+        .filter((it) => it && typeof it.id === 'string' && typeof it.url === 'string')
+        .slice(0, DM_MAX_HISTORY)
+        .map((it) => ({
+          ...it,
+          status:
+            it.status === 'downloading'
+              ? 'interrupted'
+              : it.status === 'paused'
+                ? 'interrupted'
+                : it.status,
+          speedBps: 0,
+          canResume: false,
+        }));
+    }
+  } catch {
+    pcDownloads = [];
+  }
+}
+
+function broadcastPcDownloads(force = false) {
+  const now = Date.now();
+  if (!force && now - lastDmBroadcastAt < 250) return;
+  lastDmBroadcastAt = now;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('msbd:dm-updated', serializePcDownloads());
+  }
+}
+
+function takePendingMeta(item) {
+  const candidates = [];
+  try {
+    candidates.push(item.getURL());
+  } catch {
+    // ignore
+  }
+  try {
+    const chain = item.getURLChain();
+    if (Array.isArray(chain)) {
+      for (const u of chain) {
+        if (u) candidates.push(u);
+      }
+    }
+  } catch {
+    // ignore
+  }
+  for (const url of candidates) {
+    if (pendingDownloadMeta.has(url)) {
+      const meta = pendingDownloadMeta.get(url);
+      pendingDownloadMeta.delete(url);
+      return meta;
+    }
+  }
+  // Clean up expired entries older than 2 minutes
+  const cutoff = Date.now() - 120_000;
+  for (const [k, v] of pendingDownloadMeta.entries()) {
+    if (!v || (v.createdAt || 0) < cutoff) {
+      pendingDownloadMeta.delete(k);
+    }
+  }
+  return null;
+}
+
+function findTrackedDownload(id) {
+  if (typeof id !== 'string' || !id) return null;
+  return pcDownloads.find((it) => it.id === id) || null;
+}
+
+function registerDownloadManagerIpc() {
+  ipcMain.handle('msbd:dm-list', () => serializePcDownloads());
+
+  ipcMain.handle('msbd:dm-start', (_event, payload) => {
+    const rawUrl = payload && typeof payload.url === 'string' ? payload.url.trim() : '';
+    if (!isAllowedPcDownloadUrl(rawUrl)) {
+      return { ok: false, error: 'Invalid download URL.' };
+    }
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      return { ok: false, error: 'App window is not ready.' };
+    }
+    const rawFilename =
+      payload && typeof payload.filename === 'string' ? payload.filename.trim() : '';
+    const title = payload && typeof payload.title === 'string' ? payload.title.trim() : '';
+    const poster = payload && typeof payload.poster === 'string' ? payload.poster.trim() : '';
+    const quality = payload && typeof payload.quality === 'string' ? payload.quality.trim() : '';
+
+    pendingDownloadMeta.set(rawUrl, {
+      filename: rawFilename,
+      title,
+      poster,
+      quality,
+      createdAt: Date.now(),
+    });
+    mainWindow.webContents.downloadURL(rawUrl);
+    return { ok: true };
+  });
+
+  ipcMain.handle('msbd:dm-pause', (_event, payload) => {
+    const id = payload && typeof payload.id === 'string' ? payload.id : '';
+    const record = findTrackedDownload(id);
+    const dlItem = activeDownloadItems.get(id);
+    if (!record || !dlItem) return { ok: false, error: 'Download is not active.' };
+    try {
+      clearAutoResumeTimer(id);
+      if (!dlItem.isPaused()) dlItem.pause();
+      record.status = 'paused';
+      record.speedBps = 0;
+      record.canResume = dlItem.canResume();
+      record.updatedAt = Date.now();
+      updatePowerSaveBlocker();
+      persistPcDownloads(true);
+      broadcastPcDownloads(true);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+
+  ipcMain.handle('msbd:dm-resume', (_event, payload) => {
+    const id = payload && typeof payload.id === 'string' ? payload.id : '';
+    const record = findTrackedDownload(id);
+    if (!record) return { ok: false, error: 'Download not found.' };
+    clearAutoResumeTimer(id);
+    autoResumeAttempts.set(id, 0);
+    const dlItem = activeDownloadItems.get(id);
+    if (dlItem && dlItem.isPaused() && dlItem.canResume()) {
+      try {
+        dlItem.resume();
+        record.status = 'downloading';
+        record.error = '';
+        record.updatedAt = Date.now();
+        downloadSpeedState.set(id, {
+          bytes: dlItem.getReceivedBytes(),
+          time: Date.now(),
+          speed: 0,
+        });
+        updatePowerSaveBlocker();
+        persistPcDownloads(true);
+        broadcastPcDownloads(true);
+        return { ok: true, mode: 'resumed' };
+      } catch {
+        // fall through to restart
+      }
+    }
+    if (!isAllowedPcDownloadUrl(record.url)) {
+      return { ok: false, error: 'Download link is no longer valid.' };
+    }
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      return { ok: false, error: 'App window is not ready.' };
+    }
+    pendingDownloadMeta.set(record.url, {
+      resumeTargetId: record.id,
+      filename: record.filename,
+      title: record.title,
+      poster: record.poster,
+      quality: record.quality,
+      createdAt: Date.now(),
+    });
+    mainWindow.webContents.downloadURL(record.url);
+    return { ok: true, mode: 'restarted' };
+  });
+
+  ipcMain.handle('msbd:dm-cancel', (_event, payload) => {
+    const id = payload && typeof payload.id === 'string' ? payload.id : '';
+    const record = findTrackedDownload(id);
+    const dlItem = activeDownloadItems.get(id);
+    if (dlItem) {
+      try {
+        dlItem.cancel();
+      } catch {
+        // ignore
+      }
+    }
+    clearAutoResumeTimer(id);
+    autoResumeAttempts.delete(id);
+    lastProgressCheckpoint.delete(id);
+    if (record) {
+      record.status = 'cancelled';
+      record.speedBps = 0;
+      record.canResume = false;
+      record.updatedAt = Date.now();
+      activeDownloadItems.delete(id);
+      downloadSpeedState.delete(id);
+      updatePowerSaveBlocker();
+      persistPcDownloads(true);
+      broadcastPcDownloads(true);
+    }
+    return { ok: true };
+  });
+
+  ipcMain.handle('msbd:dm-remove', (_event, payload) => {
+    const id = payload && typeof payload.id === 'string' ? payload.id : '';
+    const deleteFile = Boolean(payload && payload.deleteFile);
+    const record = findTrackedDownload(id);
+    if (!record) return { ok: false, error: 'Download not found.' };
+
+    clearAutoResumeTimer(id);
+    autoResumeAttempts.delete(id);
+    lastProgressCheckpoint.delete(id);
+    const dlItem = activeDownloadItems.get(id);
+    if (dlItem) {
+      try {
+        dlItem.cancel();
+      } catch {
+        // ignore
+      }
+      activeDownloadItems.delete(id);
+    }
+    downloadSpeedState.delete(id);
+    pcDownloads = pcDownloads.filter((it) => it.id !== id);
+    updatePowerSaveBlocker();
+
+    if (deleteFile && record.savePath) {
+      try {
+        if (fs.existsSync(record.savePath) && fs.statSync(record.savePath).isFile()) {
+          fs.unlinkSync(record.savePath);
+        }
+      } catch {
+        // ignore file deletion errors
+      }
+    }
+    persistPcDownloads(true);
+    broadcastPcDownloads(true);
+    return { ok: true };
+  });
+
+  ipcMain.handle('msbd:dm-clear-completed', () => {
+    pcDownloads = pcDownloads.filter(
+      (it) => it.status === 'downloading' || it.status === 'paused'
+    );
+    persistPcDownloads(true);
+    broadcastPcDownloads(true);
+    return { ok: true };
+  });
+
+  ipcMain.handle('msbd:dm-open-file', async (_event, payload) => {
+    const id = payload && typeof payload.id === 'string' ? payload.id : '';
+    const record = findTrackedDownload(id);
+    if (!record || !record.savePath) {
+      return { ok: false, error: 'File record not found.' };
+    }
+    if (!fs.existsSync(record.savePath)) {
+      return { ok: false, error: 'File was moved or deleted from disk.' };
+    }
+    const err = await shell.openPath(record.savePath);
+    if (err) {
+      return { ok: false, error: err };
+    }
+    return { ok: true };
+  });
+
+  ipcMain.handle('msbd:dm-show-in-folder', async (_event, payload) => {
+    const id = payload && typeof payload.id === 'string' ? payload.id : '';
+    const record = findTrackedDownload(id);
+    if (record && record.savePath && fs.existsSync(record.savePath)) {
+      shell.showItemInFolder(record.savePath);
+      return { ok: true };
+    }
+    const err = await shell.openPath(getDownloadDir());
+    return err ? { ok: false, error: err } : { ok: true };
+  });
+
+  ipcMain.handle('msbd:dm-choose-dir', async () => {
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      return { ok: false, downloadDir: getDownloadDir() };
+    }
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Choose Download Folder',
+      defaultPath: getDownloadDir(),
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (result.canceled || !result.filePaths || !result.filePaths[0]) {
+      return { ok: false, canceled: true, downloadDir: getDownloadDir() };
+    }
+    const chosen = result.filePaths[0];
+    try {
+      fs.mkdirSync(chosen, { recursive: true });
+      pcDownloadDir = chosen;
+      persistPcDownloads(true);
+      broadcastPcDownloads(true);
+      return { ok: true, downloadDir: chosen };
+    } catch (err) {
+      return {
+        ok: false,
+        downloadDir: getDownloadDir(),
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  });
+
+  ipcMain.handle('msbd:dm-open-dir', async () => {
+    const err = await shell.openPath(getDownloadDir());
+    return err ? { ok: false, error: err } : { ok: true };
+  });
+}
+
+function attachDownloadManagerListener() {
+  session.defaultSession.on('will-download', (_event, item) => {
+    const meta = takePendingMeta(item);
+    const downloadsDir = getDownloadDir();
+    const rawName = meta?.filename || item.getFilename() || 'MovieStreamBD-video.mp4';
+    const existingName = item.getFilename() || '';
+    const rawExt = path.extname(sanitizeDownloadFilename(rawName));
+    const existingExt = path.extname(sanitizeDownloadFilename(existingName));
+    const finalRawName =
+      !rawExt && existingExt ? `${sanitizeDownloadFilename(rawName)}${existingExt}` : rawName;
+
+    const resumeTarget = meta?.resumeTargetId ? findTrackedDownload(meta.resumeTargetId) : null;
+    const id =
+      resumeTarget?.id || `dl_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    const savePath = resolveUniqueSavePath(downloadsDir, finalRawName, id);
+    const safeFilename = path.basename(savePath);
+
+    try {
+      item.setSavePath(savePath);
+    } catch {
+      // ignore if Chromium already fixed path
+    }
+
+    const originalUrl = (() => {
+      try {
+        const chain = item.getURLChain();
+        return (Array.isArray(chain) && chain[0]) || item.getURL();
+      } catch {
+        return item.getURL();
+      }
+    })();
+
+    let record = resumeTarget;
+    if (record) {
+      record.filename = safeFilename;
+      record.savePath = savePath;
+      record.status = 'downloading';
+      record.receivedBytes = 0;
+      record.totalBytes = item.getTotalBytes() || record.totalBytes || 0;
+      record.speedBps = 0;
+      record.canResume = false;
+      record.error = '';
+      record.updatedAt = Date.now();
+    } else {
+      record = {
+        id,
+        url: originalUrl,
+        title: meta?.title || safeFilename.replace(/\.[^.]+$/, ''),
+        filename: safeFilename,
+        savePath,
+        poster: meta?.poster || '',
+        quality: meta?.quality || '',
+        status: 'downloading',
+        receivedBytes: item.getReceivedBytes() || 0,
+        totalBytes: item.getTotalBytes() || 0,
+        speedBps: 0,
+        canResume: false,
+        error: '',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      };
+      pcDownloads.unshift(record);
+      if (pcDownloads.length > DM_MAX_HISTORY) {
+        pcDownloads = pcDownloads.slice(0, DM_MAX_HISTORY);
+      }
+    }
+
+    activeDownloadItems.set(id, item);
+    downloadSpeedState.set(id, {
+      bytes: item.getReceivedBytes() || 0,
+      time: Date.now(),
+      speed: 0,
+    });
+    lastProgressCheckpoint.set(id, item.getReceivedBytes() || 0);
+    autoResumeAttempts.set(id, 0);
+
+    updatePowerSaveBlocker();
+    persistPcDownloads(true);
+    broadcastPcDownloads(true);
+
+    item.on('updated', (_ev, state) => {
+      const now = Date.now();
+      const received = item.getReceivedBytes() || 0;
+      const total = item.getTotalBytes() || 0;
+      record.receivedBytes = received;
+      if (total > 0) record.totalBytes = total;
+      record.canResume = item.canResume();
+      record.updatedAt = now;
+
+      // Reset auto-resume counter after meaningful forward progress (+64 KB)
+      const checkpoint = lastProgressCheckpoint.get(id) || 0;
+      if (received - checkpoint >= 64 * 1024) {
+        lastProgressCheckpoint.set(id, received);
+        autoResumeAttempts.set(id, 0);
+      }
+
+      if (state === 'interrupted') {
+        record.status = 'interrupted';
+        record.speedBps = 0;
+        const attempts = autoResumeAttempts.get(id) || 0;
+        if (item.canResume() && attempts < 5 && !isQuitting && activeDownloadItems.has(id)) {
+          const nextAttempt = attempts + 1;
+          autoResumeAttempts.set(id, nextAttempt);
+          const delayMs = Math.min(15_000, 2000 * nextAttempt);
+          record.error = `Connection dropped — auto-resuming (${nextAttempt}/5)…`;
+          clearAutoResumeTimer(id);
+          const timer = setTimeout(() => {
+            autoResumeTimers.delete(id);
+            const liveItem = activeDownloadItems.get(id);
+            if (!isQuitting && liveItem && liveItem.canResume()) {
+              try {
+                liveItem.resume();
+                record.status = 'downloading';
+                record.error = '';
+                record.updatedAt = Date.now();
+                updatePowerSaveBlocker();
+                broadcastPcDownloads(true);
+              } catch {
+                record.error = 'Download interrupted. Click Retry to resume.';
+                broadcastPcDownloads(true);
+              }
+            }
+          }, delayMs);
+          autoResumeTimers.set(id, timer);
+        } else {
+          record.error = 'Download interrupted. Click Retry to resume.';
+        }
+        updatePowerSaveBlocker();
+        persistPcDownloads(true);
+        broadcastPcDownloads(true);
+        return;
+      }
+
+      if (item.isPaused()) {
+        record.status = 'paused';
+        record.speedBps = 0;
+        updatePowerSaveBlocker();
+        persistPcDownloads(true);
+        broadcastPcDownloads(true);
+        return;
+      }
+
+      const prev = downloadSpeedState.get(id);
+      if (prev) {
+        const dt = (now - prev.time) / 1000;
+        if (dt >= 0.4) {
+          const instant = Math.max(0, (received - prev.bytes) / dt);
+          const smoothed = prev.speed > 0 ? prev.speed * 0.65 + instant * 0.35 : instant;
+          record.speedBps = Math.round(smoothed);
+          downloadSpeedState.set(id, { bytes: received, time: now, speed: smoothed });
+        }
+      } else {
+        downloadSpeedState.set(id, { bytes: received, time: now, speed: 0 });
+      }
+
+      record.status = 'downloading';
+      updatePowerSaveBlocker();
+      persistPcDownloads(false);
+      broadcastPcDownloads(false);
+    });
+
+    item.once('done', (_ev, state) => {
+      clearAutoResumeTimer(id);
+      autoResumeAttempts.delete(id);
+      lastProgressCheckpoint.delete(id);
+      activeDownloadItems.delete(id);
+      downloadSpeedState.delete(id);
+      record.receivedBytes = item.getReceivedBytes() || record.receivedBytes;
+      const total = item.getTotalBytes() || 0;
+      if (total > 0) record.totalBytes = total;
+      record.speedBps = 0;
+      record.canResume = false;
+      record.updatedAt = Date.now();
+
+      if (state === 'completed') {
+        let diskSize = record.receivedBytes;
+        try {
+          if (record.savePath && fs.existsSync(record.savePath)) {
+            diskSize = fs.statSync(record.savePath).size;
+          }
+        } catch {
+          // keep receivedBytes
+        }
+        const isTruncated =
+          diskSize <= 0 || (record.totalBytes > 0 && diskSize < record.totalBytes);
+        if (isTruncated) {
+          record.receivedBytes = diskSize;
+          record.status = 'interrupted';
+          record.error = 'Download stopped early before finishing. Click Retry to download the full file.';
+        } else {
+          record.receivedBytes = Math.max(diskSize, record.totalBytes);
+          record.status = 'completed';
+          record.error = '';
+        }
+      } else if (state === 'cancelled') {
+        record.status = 'cancelled';
+        record.error = '';
+      } else {
+        record.status = 'failed';
+        record.error = 'Download failed. Please retry or try another server.';
+      }
+      updatePowerSaveBlocker();
+      persistPcDownloads(true);
+      broadcastPcDownloads(true);
+    });
+  });
+}
+
 app.whenReady().then(async () => {
   buildAppMenu();
   createSplashWindow();
 
+  loadPcDownloads();
   registerUpdateIpc();
-
-  // Ensure standard browser downloads save cleanly to the Windows/Linux Downloads folder
-  session.defaultSession.on('will-download', (_event, item) => {
-    const downloadsDir = app.getPath('downloads');
-    const safeName = path.basename(item.getFilename() || 'MovieStreamBD-video.mp4');
-    item.setSavePath(path.join(downloadsDir, safeName));
-  });
+  registerDownloadManagerIpc();
+  attachDownloadManagerListener();
 
   try {
     appPort = await getFreePort();
@@ -883,11 +1575,13 @@ app.whenReady().then(async () => {
 
 app.on('before-quit', () => {
   isQuitting = true;
+  releasePowerSaveBlocker();
   stopEmbeddedServer();
 });
 
 app.on('window-all-closed', () => {
   isQuitting = true;
+  releasePowerSaveBlocker();
   stopEmbeddedServer();
   app.quit();
 });

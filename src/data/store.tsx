@@ -682,43 +682,123 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
           for (const candidateUrl of candidates) {
             if (controller.signal.aborted) break;
             try {
-              const resp = await fetch(candidateUrl, { signal: controller.signal });
-              if (!resp.ok || !resp.body) {
-                throw new Error(`HTTP ${resp.status}`);
-              }
-              const ct = (resp.headers.get('content-type') || '').toLowerCase();
-              if (ct.includes('text/html') || ct.includes('application/json') || ct.includes('mpegurl')) {
-                throw new Error('Server returned non-video response');
-              }
-              const contentLen = Number(resp.headers.get('content-length') || 0);
-              const reader = resp.body.getReader();
               const chunks: Uint8Array<ArrayBuffer>[] = [];
               let received = 0;
+              let expectedTotal = 0;
+              let canResumeRange = true;
               let lastEmit = 0;
+              let retries = 0;
+              const maxRetries = 6;
+              const stallMs = 45_000;
 
               while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                if (value && value.byteLength > 0) {
-                  if (received === 0 && looksLikeErrorTextBytes(value)) {
-                    throw new Error('Server returned error page instead of media');
-                  }
-                  chunks.push(new Uint8Array(value));
-                  received += value.byteLength;
-                  const now = Date.now();
-                  if (now - lastEmit >= 250) {
-                    lastEmit = now;
-                    patchDownload(args.id, {
-                      downloadedBytes: received,
-                      totalBytes: Math.max(contentLen, received),
-                      status: 'downloading',
-                    });
-                  }
+                if (controller.signal.aborted) throw new DOMException('Cancelled', 'AbortError');
+                const reqHeaders: Record<string, string> = {};
+                if (received > 0) {
+                  reqHeaders.Range = `bytes=${received}-`;
                 }
+                const resp = await fetch(candidateUrl, {
+                  headers: reqHeaders,
+                  signal: controller.signal,
+                });
+                if (!resp.ok && resp.status !== 206) {
+                  throw new Error(`HTTP ${resp.status}`);
+                }
+                if (received > 0) {
+                  if (resp.status !== 206) {
+                    throw new Error('Server does not support resume from dropped byte');
+                  }
+                  const cr = resp.headers.get('content-range') || '';
+                  const crMatch = cr.match(/bytes\s+(\d+)-(\d+)\/(\d+|\*)/i);
+                  if (!crMatch || Number(crMatch[1]) !== received) {
+                    throw new Error('Server returned mismatched resume range');
+                  }
+                  if (crMatch[3] && crMatch[3] !== '*') {
+                    const tot = Number(crMatch[3]);
+                    if (Number.isFinite(tot) && tot > 0) expectedTotal = tot;
+                  }
+                } else {
+                  const ct = (resp.headers.get('content-type') || '').toLowerCase();
+                  if (ct.includes('text/html') || ct.includes('application/json') || ct.includes('mpegurl')) {
+                    throw new Error('Server returned non-video response');
+                  }
+                  const cr = resp.headers.get('content-range') || '';
+                  const crMatch = cr.match(/bytes\s+\d+-\d+\/(\d+)/i);
+                  if (crMatch) {
+                    expectedTotal = Number(crMatch[1]) || 0;
+                  } else {
+                    expectedTotal = Number(resp.headers.get('content-length') || 0) || 0;
+                  }
+                  canResumeRange = (resp.headers.get('accept-ranges') || '').toLowerCase() !== 'none';
+                }
+
+                if (!resp.body) {
+                  throw new Error('Empty media stream');
+                }
+
+                const reader = resp.body.getReader();
+                let streamErr: unknown = null;
+                try {
+                  while (true) {
+                    let stallTimer: ReturnType<typeof setTimeout> | null = null;
+                    const readRes = await Promise.race([
+                      reader.read(),
+                      new Promise<never>((_resolve, reject) => {
+                        stallTimer = setTimeout(() => {
+                          void reader.cancel().catch(() => {});
+                          reject(new Error('Offline download stalled'));
+                        }, stallMs);
+                      }),
+                    ]).finally(() => {
+                      if (stallTimer) clearTimeout(stallTimer);
+                    });
+                    if (readRes.done) break;
+                    const value = readRes.value;
+                    if (value && value.byteLength > 0) {
+                      if (received === 0 && looksLikeErrorTextBytes(value)) {
+                        throw new Error('Server returned error page instead of media');
+                      }
+                      chunks.push(new Uint8Array(value));
+                      received += value.byteLength;
+                      const now = Date.now();
+                      if (now - lastEmit >= 250) {
+                        lastEmit = now;
+                        patchDownload(args.id, {
+                          downloadedBytes: received,
+                          totalBytes: Math.max(expectedTotal, received),
+                          status: 'downloading',
+                        });
+                      }
+                    }
+                  }
+                } catch (err: any) {
+                  if (err?.name === 'AbortError' || controller.signal.aborted) {
+                    void reader.cancel().catch(() => {});
+                    throw err;
+                  }
+                  streamErr = err;
+                  void reader.cancel().catch(() => {});
+                }
+
+                if (received <= 0) {
+                  throw new Error('Empty media stream');
+                }
+
+                const finished =
+                  expectedTotal > 0 ? received >= expectedTotal : !streamErr;
+                if (finished) break;
+
+                if (!canResumeRange || retries >= maxRetries) {
+                  throw new Error(
+                    `Download incomplete (${received} / ${expectedTotal || '?'} bytes)`
+                  );
+                }
+                retries += 1;
+                await new Promise((r) => setTimeout(r, Math.min(8000, 700 * retries)));
               }
 
-              if (received <= 0) {
-                throw new Error('Empty media stream');
+              if (expectedTotal > 0 && received < expectedTotal) {
+                throw new Error('Download ended early before full file was received');
               }
 
               const blob = new Blob(chunks, { type: 'video/mp4' });
@@ -726,17 +806,17 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
               if (!stored) {
                 patchDownload(args.id, {
                   downloadedBytes: received,
-                  totalBytes: Math.max(contentLen, received),
+                  totalBytes: Math.max(expectedTotal, received),
                   status: 'error',
                   hasLocalBlob: false,
-                  errorMessage: 'Browser storage is full or blocked; use Download links below instead.',
+                  errorMessage: 'Browser storage is full or blocked; use Download to PC instead.',
                 });
                 completed = true;
                 break;
               }
               patchDownload(args.id, {
                 downloadedBytes: received,
-                totalBytes: Math.max(contentLen, received),
+                totalBytes: Math.max(expectedTotal, received),
                 status: 'complete',
                 hasLocalBlob: true,
                 errorMessage: '',

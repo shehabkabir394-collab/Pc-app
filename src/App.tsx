@@ -6,6 +6,7 @@ import {
   Compass,
   Download,
   Film,
+  HardDrive,
   Home,
   Play,
   Plus,
@@ -24,6 +25,7 @@ import {
 import {
   APP_VERSION,
   getDesktopBridge,
+  getDesktopDownloadManager,
   isAdultCategoryPath,
   isKidsBlockedCategoryPath,
   resolveApiUrl,
@@ -184,7 +186,9 @@ function parseRouteHash(hash: string): AppRoute {
     case '/saved': {
       const t = qs.get('tab');
       const validTab =
-        t === 'offline' || t === 'favorites' || t === 'watchLater' || t === 'all' ? t : undefined;
+        t === 'pc' || t === 'offline' || t === 'favorites' || t === 'watchLater' || t === 'all'
+          ? t
+          : undefined;
       return { name: 'downloads', initialTab: validTab };
     }
     case '/me':
@@ -325,6 +329,7 @@ function MovieStreamShell() {
   const lastHomeBackAtRef = useRef<number>(0);
   const lastUpdateCheckAtRef = useRef<number>(0);
   const lastNotifiedUpdateTagRef = useRef<string>('');
+  const [activePcDownloads, setActivePcDownloads] = useState(0);
 
   const routeStackRef = useRef(routeStack);
   routeStackRef.current = routeStack;
@@ -375,6 +380,25 @@ function MovieStreamShell() {
   useEffect(() => {
     return () => {
       if (toastTimer.current) clearTimeout(toastTimer.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    const dm = getDesktopDownloadManager();
+    if (!dm) return;
+    let active = true;
+    const apply = (snap: { items?: Array<{ status?: string }> }) => {
+      if (!active || !Array.isArray(snap?.items)) return;
+      const count = snap.items.filter(
+        (i) => i.status === 'downloading' || i.status === 'paused'
+      ).length;
+      setActivePcDownloads(count);
+    };
+    void dm.list().then(apply).catch(() => {});
+    const unsub = dm.onUpdate(apply);
+    return () => {
+      active = false;
+      unsub?.();
     };
   }, []);
 
@@ -801,12 +825,19 @@ function MovieStreamShell() {
     };
   }, [goBack, showToast, switchRootTab]);
 
-  // Global desktop keyboard shortcuts: Ctrl+K / Cmd+K search, Alt+Left back
+  // Global desktop keyboard shortcuts: Ctrl+K / Cmd+K search, Ctrl+J downloads (desktop app), Alt+Left back
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setShowSearch((v) => !v);
+      } else if (
+        (e.metaKey || e.ctrlKey) &&
+        e.key.toLowerCase() === 'j' &&
+        getDesktopDownloadManager()
+      ) {
+        e.preventDefault();
+        switchRootTab({ name: 'downloads', initialTab: 'pc' });
       } else if (e.altKey && e.key === 'ArrowLeft') {
         e.preventDefault();
         goBack();
@@ -814,7 +845,7 @@ function MovieStreamShell() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [goBack]);
+  }, [goBack, switchRootTab]);
 
   const openWatchItem = useCallback(
     (item: MediaItem) => {
@@ -1054,14 +1085,26 @@ function MovieStreamShell() {
     id: string;
     label: string;
     icon: React.ComponentType<{ className?: string }>;
+    badgeCount?: number;
     active: boolean;
     onClick: () => void;
   }> = [
     {
+      id: 'pcDownloads',
+      label: 'Download Manager',
+      icon: HardDrive,
+      badgeCount: activePcDownloads,
+      active: currentRoute.name === 'downloads' && currentRoute.initialTab === 'pc',
+      onClick: () => switchRootTab({ name: 'downloads', initialTab: 'pc' }),
+    },
+    {
       id: 'saved',
       label: 'Watchlist & Saved',
       icon: Bookmark,
-      active: currentRoute.name === 'downloads',
+      active:
+        currentRoute.name === 'downloads' &&
+        currentRoute.initialTab !== 'offline' &&
+        currentRoute.initialTab !== 'pc',
       onClick: () => switchRootTab({ name: 'downloads' }),
     },
     {
@@ -1152,7 +1195,12 @@ function MovieStreamShell() {
                         item.active ? 'text-cv-accent-red-light' : 'text-cv-text-muted'
                       }`}
                     />
-                    <span className="truncate">{item.label}</span>
+                    <span className="truncate flex-1 text-left">{item.label}</span>
+                    {typeof item.badgeCount === 'number' && item.badgeCount > 0 && (
+                      <span className="px-1.5 py-0.5 rounded-full bg-cv-emerald/20 border border-cv-emerald/45 font-mono text-[10px] font-bold text-cv-emerald tabular-nums">
+                        {item.badgeCount}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -1380,6 +1428,7 @@ function MovieStreamShell() {
                   navigate({ name: 'watch', path: p, title: t, offlineId })
                 }
                 onOpenDownloadServer={openDownloadServer}
+                onOpenPcDownloads={() => switchRootTab({ name: 'downloads', initialTab: 'pc' })}
                 onShowToast={showToast}
               />
             )}
@@ -1399,6 +1448,7 @@ function MovieStreamShell() {
                 onPlayOffline={(p, t, offlineId) =>
                   navigate({ name: 'watch', path: p, title: t, offlineId })
                 }
+                onOpenPcDownloads={() => switchRootTab({ name: 'downloads', initialTab: 'pc' })}
                 onShowToast={showToast}
               />
             )}

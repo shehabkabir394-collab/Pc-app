@@ -1229,13 +1229,62 @@ async function resolveMovieBoxTarget(
   const items = Array.isArray(data?.items) ? data.items : [];
   if (items.length === 0) return null;
 
+  const targetExact = exactTitleKey(title || cleanTitle);
+  const targetCleanExact = exactTitleKey(cleanTitle);
   const targetCanon = canonicalVideoKey(title || cleanTitle);
-  const sorted = [...items].sort((a: any, b: any) => {
-    const am = canonicalVideoKey(String(a?.title || '')) === targetCanon ? 1 : 0;
-    const bm = canonicalVideoKey(String(b?.title || '')) === targetCanon ? 1 : 0;
-    return bm - am;
-  });
-  const best = sorted[0];
+  const targetYearMatch = String(title || '').match(/\b(19\d{2}|20\d{2})\b/);
+  const targetYear = targetYearMatch ? targetYearMatch[1] : '';
+  const targetTokens = new Set(
+    targetCanon
+      .replace(/\|[sp]\d+/g, ' ')
+      .replace(/\|\d{4}/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length >= 2)
+  );
+
+  const scored = items
+    .map((cand: any) => {
+      const cTitle = decodeHtmlEntities(String(cand?.title || cand?.name || '')).trim();
+      if (!cTitle || !cand?.subjectId) return null;
+      const cExact = exactTitleKey(cTitle);
+      const cCanon = canonicalVideoKey(cTitle);
+      const cYearMatch = `${cand?.releaseDate || ''} ${cTitle}`.match(/\b(19\d{2}|20\d{2})\b/);
+      const cYear = cYearMatch ? cYearMatch[1] : '';
+
+      const isExact = (cExact === targetExact && Boolean(targetExact)) || (cExact === targetCleanExact && Boolean(targetCleanExact));
+      const isCanon = cCanon === targetCanon && Boolean(targetCanon);
+      const yearMismatch = Boolean(targetYear && cYear && Math.abs(Number(targetYear) - Number(cYear)) > 1);
+      if (yearMismatch && !isExact) return null;
+
+      const cTokens = new Set(
+        cCanon
+          .replace(/\|[sp]\d+/g, ' ')
+          .replace(/\|\d{4}/g, ' ')
+          .split(/\s+/)
+          .filter((w) => w.length >= 2)
+      );
+      let shared = 0;
+      for (const tok of targetTokens) {
+        if (cTokens.has(tok)) shared += 1;
+      }
+      const overlap = targetTokens.size > 0 ? shared / Math.max(targetTokens.size, cTokens.size) : 0;
+
+      // Reject unrelated search results so a movie poster never opens a different movie inside
+      if (!isExact && !isCanon && (overlap < 0.85 || shared < 2)) {
+        return null;
+      }
+      const score =
+        (isExact ? 100 : 0) +
+        (isCanon ? 80 : 0) +
+        (targetYear && cYear === targetYear ? 20 : 0) +
+        Math.round(overlap * 40) +
+        (cand?.hasResource !== false ? 5 : 0);
+      return { cand, score };
+    })
+    .filter((entry: { cand: any; score: number } | null): entry is { cand: any; score: number } => entry !== null)
+    .sort((a: { score: number }, b: { score: number }) => b.score - a.score);
+
+  const best = scored[0]?.cand;
   if (!best?.subjectId) return null;
   const result = {
     subjectId: String(best.subjectId),
@@ -2487,7 +2536,7 @@ function registerMediaFromUpstreamPayload(payload: unknown) {
 async function fetchDirectMediaWithSafeRedirects(
   startUrl: string,
   opts: { method: 'GET' | 'HEAD'; headers: Record<string, string>; signal: AbortSignal },
-  maxHops = 3
+  maxHops = 6
 ): Promise<{ response: globalThis.Response; finalUrl: string }> {
   let current = startUrl;
   for (let hop = 0; hop <= maxHops; hop++) {
@@ -2764,6 +2813,197 @@ async function tryUpstreamJson(
  * Forwards validated Range headers so browser direct downloads, 4 MB resumable fallback,
  * offline IndexedDB saving, and Full Drama ZIP work identically to moviestreambd.fun.
  */
+function parseUpstreamByteSpan(headers: Headers): {
+  startByte: number;
+  endByte: number | null;
+  expectedBytes: number;
+  supportsResume: boolean;
+} {
+  const cr = headers.get('content-range') || '';
+  const m = cr.match(/bytes\s+(\d+)-(\d+)\/(\d+|\*)/i);
+  if (m) {
+    const startByte = Number(m[1]);
+    const endByte = Number(m[2]);
+    if (Number.isFinite(startByte) && Number.isFinite(endByte) && endByte >= startByte) {
+      return {
+        startByte,
+        endByte,
+        expectedBytes: endByte - startByte + 1,
+        supportsResume: true,
+      };
+    }
+  }
+  const cl = Number(headers.get('content-length') || 0);
+  const ar = (headers.get('accept-ranges') || '').toLowerCase();
+  return {
+    startByte: 0,
+    endByte: cl > 0 ? cl - 1 : null,
+    expectedBytes: Number.isFinite(cl) && cl > 0 ? cl : 0,
+    supportsResume: ar !== 'none',
+  };
+}
+
+async function readWithStallTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  onTimeout: () => void
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          onTimeout();
+          reject(new Error('Upstream stream stalled'));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function pumpUpstreamWithAutoResume(opts: {
+  initialResp: globalThis.Response;
+  res: Response;
+  isClientClosed: () => boolean;
+  refetchRange: (rangeHeader: string, signal: AbortSignal) => Promise<globalThis.Response>;
+  onControllerChange: (ctrl: AbortController) => void;
+  maxRetries?: number;
+  stallTimeoutMs?: number;
+}): Promise<void> {
+  const maxRetries = opts.maxRetries ?? 6;
+  const stallTimeoutMs = opts.stallTimeoutMs ?? 35_000;
+  const { startByte, endByte, expectedBytes, supportsResume } = parseUpstreamByteSpan(
+    opts.initialResp.headers
+  );
+
+  let currentResp: globalThis.Response = opts.initialResp;
+  let sentBytes = 0;
+  let retries = 0;
+  let canRetry = supportsResume || currentResp.status === 206;
+
+  while (true) {
+    if (opts.isClientClosed() || opts.res.destroyed || opts.res.writableEnded) {
+      if (currentResp.body) void currentResp.body.cancel().catch(() => {});
+      return;
+    }
+
+    const body = currentResp.body;
+    if (!body) {
+      if (expectedBytes > 0 && sentBytes < expectedBytes) {
+        throw new Error('Upstream response missing body');
+      }
+      if (!opts.res.writableEnded) opts.res.end();
+      return;
+    }
+
+    const reader = body.getReader();
+    let streamError: unknown = null;
+
+    try {
+      while (true) {
+        if (opts.isClientClosed() || opts.res.destroyed || opts.res.writableEnded) {
+          void reader.cancel().catch(() => {});
+          return;
+        }
+        const { done, value } = await readWithStallTimeout(
+          reader.read(),
+          stallTimeoutMs,
+          () => {
+            void reader.cancel().catch(() => {});
+          }
+        );
+        if (done) break;
+        if (value && value.byteLength > 0 && !opts.res.destroyed && !opts.res.writableEnded) {
+          let chunk = Buffer.from(value);
+          // Guard against accidental overshoot beyond declared Content-Length
+          if (expectedBytes > 0 && sentBytes + chunk.byteLength > expectedBytes) {
+            const allowed = expectedBytes - sentBytes;
+            if (allowed <= 0) break;
+            chunk = chunk.subarray(0, allowed);
+          }
+          const ok = opts.res.write(chunk);
+          sentBytes += chunk.byteLength;
+          if (!ok && !opts.res.destroyed && !opts.res.writableEnded) {
+            await new Promise<void>((resolve) => {
+              const doneDrain = () => {
+                opts.res.off('drain', doneDrain);
+                opts.res.off('close', doneDrain);
+                opts.res.off('error', doneDrain);
+                resolve();
+              };
+              opts.res.once('drain', doneDrain);
+              opts.res.once('close', doneDrain);
+              opts.res.once('error', doneDrain);
+            });
+          }
+          if (expectedBytes > 0 && sentBytes >= expectedBytes) {
+            void reader.cancel().catch(() => {});
+            break;
+          }
+        }
+      }
+    } catch (err) {
+      streamError = err;
+      void reader.cancel().catch(() => {});
+    }
+
+    if (opts.isClientClosed() || opts.res.destroyed || opts.res.writableEnded) return;
+
+    const complete = expectedBytes > 0 ? sentBytes >= expectedBytes : !streamError;
+    if (complete) {
+      if (!opts.res.writableEnded) opts.res.end();
+      return;
+    }
+
+    // Stream ended early or dropped — attempt seamless Range resume from exact next byte
+    if (!canRetry || retries >= maxRetries || sentBytes <= 0) {
+      if (!opts.res.writableEnded && !opts.res.destroyed) {
+        opts.res.destroy(new Error('Upstream download stream truncated before completion'));
+      }
+      return;
+    }
+
+    retries += 1;
+    await new Promise((r) => setTimeout(r, Math.min(8000, 600 * retries)));
+    if (opts.isClientClosed() || opts.res.destroyed || opts.res.writableEnded) return;
+
+    const resumeStart = startByte + sentBytes;
+    const resumeRange =
+      endByte !== null && endByte >= resumeStart
+        ? `bytes=${resumeStart}-${endByte}`
+        : `bytes=${resumeStart}-`;
+
+    const retryCtrl = new AbortController();
+    opts.onControllerChange(retryCtrl);
+    const connectTimer = setTimeout(() => retryCtrl.abort(), 16_000);
+    try {
+      const nextResp = await opts.refetchRange(resumeRange, retryCtrl.signal);
+      clearTimeout(connectTimer);
+      if (nextResp.status !== 206 || !nextResp.body) {
+        // Never append a 200 full body onto a partial download
+        if (nextResp.body) void nextResp.body.cancel().catch(() => {});
+        if (nextResp.status >= 400 && nextResp.status < 500 && nextResp.status !== 408 && nextResp.status !== 429) {
+          canRetry = false;
+        }
+        continue;
+      }
+      const nextCr = nextResp.headers.get('content-range') || '';
+      const nextMatch = nextCr.match(/bytes\s+(\d+)-/i);
+      if (!nextMatch || Number(nextMatch[1]) !== resumeStart) {
+        void nextResp.body.cancel().catch(() => {});
+        canRetry = false;
+        continue;
+      }
+      currentResp = nextResp;
+    } catch {
+      clearTimeout(connectTimer);
+    }
+  }
+}
+
 async function proxyUpstreamMedia(
   req: Request,
   res: Response,
@@ -2784,7 +3024,14 @@ async function proxyUpstreamMedia(
   safeParams.delete('x-api-key');
 
   const filenameParam = sanitizeDownloadFilename(safeParams.get('filename') || '');
-  const wantDownload = opts?.forceAttachment || safeParams.get('download') === '1';
+  const wantDownload =
+    opts?.forceAttachment || safeParams.get('download') === '1' || safeParams.get('dl') === '1';
+
+  if (wantDownload) {
+    req.setTimeout(0);
+    res.setTimeout(0);
+    res.socket?.setKeepAlive?.(true, 30_000);
+  }
 
   const qs = [...safeParams.keys()].length > 0 ? `?${safeParams.toString()}` : '';
   const targetUrl = new URL(`${fixedPath}${qs}`, UPSTREAM_ORIGIN);
@@ -2793,19 +3040,24 @@ async function proxyUpstreamMedia(
     return;
   }
 
-  const controller = new AbortController();
-  const connectTimer = setTimeout(() => controller.abort(), 15_000);
-  req.on('close', () => {
-    if (!res.writableEnded) controller.abort();
+  let clientClosed = false;
+  let controller = new AbortController();
+  const connectTimer = setTimeout(() => controller.abort(), 16_000);
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      clientClosed = true;
+      controller.abort();
+    }
   });
 
-  const reqHeaders: Record<string, string> = {
+  const baseReqHeaders: Record<string, string> = {
     'User-Agent':
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
     Referer: `${UPSTREAM_ORIGIN}/`,
     Origin: UPSTREAM_ORIGIN,
     Accept: '*/*',
   };
+  const reqHeaders: Record<string, string> = { ...baseReqHeaders };
   const safeRange = sanitizeRangeHeader(req.headers.range);
   if (safeRange) reqHeaders.Range = safeRange;
 
@@ -2850,7 +3102,7 @@ async function proxyUpstreamMedia(
     if (contentRange) res.setHeader('Content-Range', contentRange);
     const acceptRanges = upstreamResp.headers.get('accept-ranges');
     res.setHeader('Accept-Ranges', acceptRanges || 'bytes');
-    if (opts?.cacheHeader) {
+    if (opts?.cacheHeader && !wantDownload) {
       res.setHeader('Cache-Control', opts.cacheHeader);
     } else {
       res.setHeader('Cache-Control', 'no-store');
@@ -2870,22 +3122,22 @@ async function proxyUpstreamMedia(
       return;
     }
 
-    const reader = upstreamResp.body.getReader();
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value && !res.destroyed) {
-          const ok = res.write(Buffer.from(value));
-          if (!ok) {
-            await new Promise<void>((resolve) => res.once('drain', resolve));
-          }
-        }
-      }
-      if (!res.writableEnded) res.end();
-    } catch {
-      if (!res.writableEnded) res.end();
-    }
+    if (typeof res.flushHeaders === 'function') res.flushHeaders();
+    await pumpUpstreamWithAutoResume({
+      initialResp: upstreamResp,
+      res,
+      isClientClosed: () => clientClosed,
+      onControllerChange: (nextCtrl) => {
+        controller = nextCtrl;
+      },
+      refetchRange: (rangeHeader, signal) =>
+        fetch(targetUrl.toString(), {
+          method: 'GET',
+          headers: { ...baseReqHeaders, Range: rangeHeader },
+          redirect: 'follow',
+          signal,
+        }),
+    });
   } catch {
     clearTimeout(connectTimer);
     if (opts?.fallbackSampleUrl && !res.headersSent) {
@@ -2894,6 +3146,8 @@ async function proxyUpstreamMedia(
     }
     if (!res.headersSent) {
       res.status(504).json({ ok: false, error: 'Upstream media timed out.' });
+    } else if (!res.writableEnded && !res.destroyed) {
+      res.destroy(new Error('Upstream proxy stream error'));
     }
   }
 }
@@ -3109,25 +3363,27 @@ async function createServer() {
     return total;
   }
 
+  const lastTop10RankByKey = new Map<string, number>();
+
   async function buildRealtimeTop10(
     lang = 'en',
     safe = false,
     forceLive = false
-  ): Promise<{ items: NormalizedMedia[]; updatedAtMs: number }> {
+  ): Promise<{ items: Array<NormalizedMedia & { trendRank?: number; trendDelta?: number }>; updatedAtMs: number; isRealtime: boolean; source: 'live' | 'fallback' }> {
     const now = Date.now();
-    const freshMs = forceLive ? 0 : 15_000;
+    const freshMs = forceLive ? 0 : 10_000;
     const [rk, tr] = await Promise.all([
-      mbFetchCached('/wefeed-h5api-bff/ranking-list/content?id=872031290915189720&page=1&perPage=20', {
+      mbFetchCached('/wefeed-h5api-bff/ranking-list/content?id=872031290915189720&page=1&perPage=25', {
         lang,
         freshMs,
-        staleMs: 5 * 60_000,
+        staleMs: 60_000,
         timeoutMs: 7000,
         bypassCache: forceLive,
       }).catch(() => null),
-      mbFetchCached('/wefeed-h5api-bff/subject/trending?page=1&perPage=20', {
+      mbFetchCached('/wefeed-h5api-bff/subject/trending?page=1&perPage=25', {
         lang,
         freshMs,
-        staleMs: 5 * 60_000,
+        staleMs: 60_000,
         timeoutMs: 7000,
         bypassCache: forceLive,
       }).catch(() => null),
@@ -3141,6 +3397,7 @@ async function createServer() {
       .map((s: any) => normalizeMovieBoxSubject(s))
       .filter((x: NormalizedMedia | null): x is NormalizedMedia => x !== null && (!safe || !x.isAdult));
 
+    const hasLiveUpstream = chartItems.length > 0 || upstreamTrending.length > 0;
     const candidateMap = new Map<string, { item: NormalizedMedia; score: number }>();
     const addCandidate = (item: NormalizedMedia, baseScore: number) => {
       if (!item || (safe && item.isAdult)) return;
@@ -3156,21 +3413,13 @@ async function createServer() {
     };
 
     chartItems.forEach((item: NormalizedMedia, idx: number) => {
-      addCandidate(item, Math.max(20, (24 - idx) * 3.2));
+      addCandidate(item, Math.max(20, (28 - idx) * 3.4));
     });
     upstreamTrending.forEach((item: NormalizedMedia, idx: number) => {
-      addCandidate(item, Math.max(8, (20 - idx) * 1.4));
+      addCandidate(item, Math.max(10, (25 - idx) * 1.8));
     });
 
-    if (candidateMap.size < 10) {
-      const archiveFallback = [...filterBySafe(ARCHIVE_ITEMS, safe)]
-        .sort((a, b) => b.views - a.views)
-        .slice(0, 20);
-      archiveFallback.forEach((item, idx) => {
-        addCandidate(item, Math.max(1, (20 - idx) * 0.6));
-      });
-    }
-
+    // Apply real-time user view/play velocity hits on top of the live chart
     for (const [bKey, bucket] of realtimeTrendingHits.entries()) {
       const velocity = computeTrendingVelocityScore(bucket, now);
       if (velocity <= 0) {
@@ -3187,14 +3436,43 @@ async function createServer() {
       }
     }
 
+    // Only fall back to archive when upstream returned literally zero live chart entries
+    if (!hasLiveUpstream && candidateMap.size === 0) {
+      const archiveFallback = [...filterBySafe(ARCHIVE_ITEMS, safe)]
+        .sort((a, b) => b.views - a.views)
+        .slice(0, 15);
+      archiveFallback.forEach((item, idx) => {
+        addCandidate(item, Math.max(1, (15 - idx) * 0.8));
+      });
+    }
+
     const sortedRaw = deprioritizeNollywood(
       [...candidateMap.values()]
         .sort((a, b) => b.score - a.score || b.item.views - a.item.views)
         .map((entry) => entry.item)
     );
 
-    const top10 = dedupeMediaList(sortedRaw).slice(0, 10);
-    return { items: top10, updatedAtMs: now };
+    const top10Base = dedupeMediaList(sortedRaw).slice(0, 10);
+    const top10 = top10Base.map((item, idx) => {
+      const rank = idx + 1;
+      const key = `${safe ? 's' : 'a'}:${trendingBucketKey(item)}`;
+      const prevRank = lastTop10RankByKey.get(key);
+      const trendDelta = typeof prevRank === 'number' ? prevRank - rank : 0;
+      lastTop10RankByKey.set(key, rank);
+      return { ...item, trendRank: rank, trendDelta };
+    });
+
+    if (lastTop10RankByKey.size > 400) {
+      const oldest = lastTop10RankByKey.keys().next().value;
+      if (oldest !== undefined) lastTop10RankByKey.delete(oldest);
+    }
+
+    return {
+      items: top10,
+      updatedAtMs: now,
+      isRealtime: hasLiveUpstream,
+      source: hasLiveUpstream ? 'live' : 'fallback',
+    };
   }
 
   async function broadcastRealtimeTop10(forceLive = false) {
@@ -3246,7 +3524,7 @@ async function createServer() {
           }
         }
         void broadcastRealtimeTop10(true);
-      }, 20_000);
+      }, 15_000);
     }
   }
 
@@ -3299,6 +3577,8 @@ async function createServer() {
       ok: true,
       items: snap.items,
       updatedAtMs: snap.updatedAtMs,
+      isRealtime: snap.isRealtime,
+      source: snap.source,
     });
   });
 
@@ -3760,9 +4040,21 @@ async function createServer() {
     const lang = cleanStr(req.query.lang, 10) || 'en';
     const safe = req.query.safe === '1';
     const forceLive = req.query.retry === '1';
-    const payload = await buildHomePayload(lang, safe, forceLive);
-    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
-    res.json(payload);
+    const [payload, liveTop10Snap] = await Promise.all([
+      buildHomePayload(lang, safe, forceLive),
+      buildRealtimeTop10(lang, safe, forceLive).catch(() => null),
+    ]);
+    const finalPayload =
+      liveTop10Snap && liveTop10Snap.items.length > 0
+        ? {
+            ...payload,
+            trending: liveTop10Snap.items,
+            trendingUpdatedAtMs: liveTop10Snap.updatedAtMs,
+            trendingIsRealtime: liveTop10Snap.isRealtime,
+          }
+        : payload;
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.json(finalPayload);
   });
 
   let knownUpstreamAdultPages = 0;
@@ -4940,16 +5232,28 @@ async function createServer() {
     const lang = cleanStr(req.query.lang, 10) || 'en';
 
     const target = await resolveMovieBoxTarget(itemPath, title, subjectId);
+    const isDirectTarget = Boolean(parseMovieBoxPathParts(itemPath) || /^\d{5,}$/.test(subjectId));
     if (target) {
       const mbDet = await fetchMovieBoxDetailPayload(target.subjectId, target.detailPath, lang);
       if (mbDet) {
-        recordRealtimeTrendingHit(
-          findKnownMediaByHint(mbDet.path || itemPath, mbDet.title || title, mbDet.subjectId || target.subjectId),
-          1.5,
-          cleanStr(req.ip || 'anon', 64)
-        );
-        res.json(mbDet);
-        return;
+        const detTitle = String(mbDet.detail?.title || '');
+        const reqCanon = canonicalVideoKey(title);
+        const detCanon = canonicalVideoKey(detTitle);
+        const titleOk =
+          isDirectTarget ||
+          !reqCanon ||
+          !detCanon ||
+          detCanon === reqCanon ||
+          exactTitleKey(detTitle) === exactTitleKey(title);
+        if (titleOk) {
+          recordRealtimeTrendingHit(
+            findKnownMediaByHint(mbDet.path || itemPath, mbDet.title || title, mbDet.subjectId || target.subjectId),
+            1.5,
+            cleanStr(req.ip || 'anon', 64)
+          );
+          res.json(mbDet);
+          return;
+        }
       }
     }
 
@@ -4965,11 +5269,12 @@ async function createServer() {
       return;
     }
 
+    const reqCanonFallback = canonicalVideoKey(title);
     const found =
       (itemPath ? ARCHIVE_BY_PATH.get(itemPath) : undefined) ||
       (subjectId ? ARCHIVE_ITEMS.find((i) => i.subjectId === subjectId || i.id === subjectId) : undefined) ||
-      (title ? ARCHIVE_ITEMS.find((i) => i.title.toLowerCase() === title.toLowerCase()) : undefined) ||
-      (title ? ARCHIVE_ITEMS.find((i) => i.title.toLowerCase().includes(title.toLowerCase())) : undefined);
+      (title ? ARCHIVE_ITEMS.find((i) => exactTitleKey(i.title) === exactTitleKey(title)) : undefined) ||
+      (reqCanonFallback ? ARCHIVE_ITEMS.find((i) => canonicalVideoKey(i.title) === reqCanonFallback) : undefined);
 
     if (!found) {
       res.status(404).json({ ok: false, error: 'Title not found' });
@@ -5539,13 +5844,19 @@ async function createServer() {
       }
     }
 
-    const controller = new AbortController();
+    if (wantDownload) {
+      req.setTimeout(0);
+      res.setTimeout(0);
+      res.socket?.setKeepAlive?.(true, 30_000);
+    }
+
+    let clientClosed = false;
+    let controller = new AbortController();
     const connectTimer = setTimeout(() => controller.abort(), 16_000);
-    let nodeStream: Readable | null = null;
     res.on('close', () => {
       if (!res.writableEnded) {
+        clientClosed = true;
         controller.abort();
-        if (nodeStream && !nodeStream.destroyed) nodeStream.destroy();
       }
     });
 
@@ -5562,13 +5873,14 @@ async function createServer() {
       directHost === 'aoneroom.com' ||
       directHost.endsWith('.aoneroom.com');
 
-    const reqHeaders: Record<string, string> = {
+    const baseReqHeaders: Record<string, string> = {
       'User-Agent': MOVIEBOX_UA,
       Accept: '*/*',
     };
     if (needsMovieBoxReferer) {
-      reqHeaders.Referer = MOVIEBOX_PLAYER_REFERER;
+      baseReqHeaders.Referer = MOVIEBOX_PLAYER_REFERER;
     }
+    const reqHeaders: Record<string, string> = { ...baseReqHeaders };
     if (rangeHeader) reqHeaders.Range = rangeHeader;
 
     try {
@@ -5643,7 +5955,7 @@ async function createServer() {
       if (cl) res.setHeader('Content-Length', cl);
       if (cr) res.setHeader('Content-Range', cr);
       res.setHeader('Accept-Ranges', ar);
-      res.setHeader('Cache-Control', 'private, max-age=300');
+      res.setHeader('Cache-Control', wantDownload ? 'no-store' : 'private, max-age=300');
       if (wantDownload) {
         res.setHeader('Content-Disposition', `attachment; filename="${filenameParam}"`);
       }
@@ -5654,18 +5966,28 @@ async function createServer() {
       }
 
       if (typeof res.flushHeaders === 'function') res.flushHeaders();
-      nodeStream = Readable.fromWeb(upstreamResp.body as unknown as NodeWebReadableStream);
-      nodeStream.on('error', () => {
-        if (!res.writableEnded) res.end();
+      await pumpUpstreamWithAutoResume({
+        initialResp: upstreamResp,
+        res,
+        isClientClosed: () => clientClosed,
+        onControllerChange: (nextCtrl) => {
+          controller = nextCtrl;
+        },
+        refetchRange: async (retryRange, signal) => {
+          const { response } = await fetchDirectMediaWithSafeRedirects(directUrl, {
+            method: 'GET',
+            headers: { ...baseReqHeaders, Range: retryRange },
+            signal,
+          });
+          return response;
+        },
       });
-      res.on('error', () => {
-        if (nodeStream && !nodeStream.destroyed) nodeStream.destroy();
-      });
-      nodeStream.pipe(res);
     } catch {
       clearTimeout(connectTimer);
       if (!res.headersSent) {
         res.status(504).json({ ok: false, error: 'Stream segment timed out.' });
+      } else if (!res.writableEnded && !res.destroyed) {
+        res.destroy(new Error('Stream segment interrupted'));
       }
     }
   }
@@ -5721,7 +6043,7 @@ async function createServer() {
   const handleMlbdStream = async (req: Request, res: Response) => {
     const keyParam = cleanStr(req.query.k, 1000);
     const tokenParam = typeof req.query.t === 'string' ? req.query.t.trim().slice(0, 12_000) : '';
-    const wantDownload = req.query.download === '1';
+    const wantDownload = req.query.download === '1' || req.query.dl === '1';
     const filenameParam = sanitizeDownloadFilename(cleanStr(req.query.filename, 160));
 
     const directUrl = keyParam
@@ -7378,7 +7700,7 @@ async function createServer() {
     });
   }
 
-  app.listen(PORT, HOST, () => {
+  const httpServer = app.listen(PORT, HOST, () => {
     console.log(
       `MovieStream BD running at http://${HOST}:${PORT} (${ARCHIVE_ITEMS.length.toLocaleString()} archive titles indexed)`
     );
@@ -7395,6 +7717,11 @@ async function createServer() {
       );
     }, 100);
   });
+  // Never kill long movie downloads after Node.js default 5-minute requestTimeout
+  httpServer.requestTimeout = 0;
+  httpServer.timeout = 0;
+  httpServer.headersTimeout = 120_000;
+  httpServer.keepAliveTimeout = 65_000;
 }
 
 createServer().catch((err) => {

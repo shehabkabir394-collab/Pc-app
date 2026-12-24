@@ -42,6 +42,60 @@ export interface DesktopAppInfo {
   platform: string;
 }
 
+export type PcDownloadStatus =
+  | 'downloading'
+  | 'paused'
+  | 'completed'
+  | 'interrupted'
+  | 'cancelled'
+  | 'failed';
+
+export interface PcDownloadItem {
+  id: string;
+  url: string;
+  title: string;
+  filename: string;
+  savePath: string;
+  poster?: string;
+  quality?: string;
+  status: PcDownloadStatus;
+  receivedBytes: number;
+  totalBytes: number;
+  speedBps: number;
+  canResume?: boolean;
+  error?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PcDownloadSnapshot {
+  downloadDir: string;
+  items: PcDownloadItem[];
+}
+
+export interface PcDownloadStartPayload {
+  url: string;
+  filename?: string;
+  title?: string;
+  poster?: string;
+  quality?: string;
+}
+
+export interface DesktopDownloadManagerBridge {
+  list: () => Promise<PcDownloadSnapshot>;
+  start: (payload: PcDownloadStartPayload) => Promise<{ ok: boolean; error?: string }>;
+  pause: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  resume: (id: string) => Promise<{ ok: boolean; mode?: string; error?: string }>;
+  cancel: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  remove: (id: string, deleteFile?: boolean) => Promise<{ ok: boolean; error?: string }>;
+  clearCompleted: () => Promise<{ ok: boolean }>;
+  openFile: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  showInFolder: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  chooseDir: () => Promise<{ ok: boolean; canceled?: boolean; downloadDir: string; error?: string }>;
+  openDir: () => Promise<{ ok: boolean; error?: string }>;
+  onUpdate: (cb: (snapshot: PcDownloadSnapshot) => void) => () => void;
+}
+
 export interface DesktopBridge {
   isDesktopApp: boolean;
   platform: string;
@@ -53,12 +107,59 @@ export interface DesktopBridge {
   cancelUpdateDownload?: () => Promise<{ ok: boolean }>;
   onUpdateProgress?: (cb: (payload: DesktopUpdateProgress) => void) => () => void;
   onWindowFocused?: (cb: () => void) => () => void;
+  downloadManager?: DesktopDownloadManagerBridge;
 }
 
 export function getDesktopBridge(): DesktopBridge | null {
   if (typeof window === 'undefined') return null;
   const bridge = (window as unknown as { MovieStreamDesktop?: DesktopBridge }).MovieStreamDesktop;
   return bridge && bridge.isDesktopApp ? bridge : null;
+}
+
+export function getDesktopDownloadManager(): DesktopDownloadManagerBridge | null {
+  return getDesktopBridge()?.downloadManager || null;
+}
+
+export async function startDirectPcDownload(payload: PcDownloadStartPayload): Promise<{
+  ok: boolean;
+  mode: 'desktop' | 'browser';
+  error?: string;
+}> {
+  if (typeof window === 'undefined') {
+    return { ok: false, mode: 'browser', error: 'Window unavailable.' };
+  }
+  let resolvedUrl = '';
+  try {
+    const parsed = new URL(payload.url, window.location.origin);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return { ok: false, mode: 'browser', error: 'Unsupported download URL.' };
+    }
+    resolvedUrl = parsed.toString();
+  } catch {
+    return { ok: false, mode: 'browser', error: 'Invalid download URL.' };
+  }
+
+  const dm = getDesktopDownloadManager();
+  if (dm) {
+    const res = await dm.start({
+      url: resolvedUrl,
+      filename: payload.filename,
+      title: payload.title,
+      poster: payload.poster,
+      quality: payload.quality,
+    });
+    return { ok: Boolean(res?.ok), mode: 'desktop', error: res?.error };
+  }
+
+  const a = document.createElement('a');
+  a.href = resolvedUrl;
+  if (payload.filename) a.download = payload.filename;
+  a.rel = 'noopener noreferrer';
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => a.remove(), 1500);
+  return { ok: true, mode: 'browser' };
 }
 
 export const supportedLanguages: ReadonlyArray<[string, string]> = [

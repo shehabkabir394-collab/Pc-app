@@ -13,7 +13,13 @@ import {
 } from 'lucide-react';
 import type { EpisodeItem, StreamSource, TitleDetail } from '../types/media';
 import { MovieApiService } from '../data/apiService';
-import { formatFileSize, isCapacitorNativeApp, resolveApiUrl } from '../data/contentRules';
+import {
+  formatFileSize,
+  getDesktopDownloadManager,
+  isCapacitorNativeApp,
+  resolveApiUrl,
+  startDirectPcDownload,
+} from '../data/contentRules';
 import { buildDownloadServerHash, buildMirrorDownloadLinks } from '../data/downloadHelpers';
 import { buildDownloadId } from '../data/offlineDownloadManager';
 import { useAppStore } from '../data/store';
@@ -35,6 +41,7 @@ interface DownloadCenterScreenProps {
     poster?: string;
     fallbackMp4Url?: string;
   }) => void;
+  onOpenPcDownloads?: () => void;
   onShowToast: (msg: string) => void;
 }
 
@@ -45,8 +52,10 @@ export function DownloadCenterScreen({
   onBack,
   onPlayOffline,
   onOpenDownloadServer,
+  onOpenPcDownloads,
   onShowToast,
 }: DownloadCenterScreenProps) {
+  const hasDesktopDm = Boolean(getDesktopDownloadManager());
   const { offlineDownloads, startOrResumeDownload, pauseDownload, resumeDownload } = useAppStore();
   const initialCachedDetail = useMemo(() => MovieApiService.peekDetails(path), [path]);
 
@@ -284,14 +293,26 @@ export function DownloadCenterScreen({
 
   return (
     <div className="max-w-3xl mx-auto px-4 md:px-6 py-4 pb-16 space-y-4">
-      <button
-        type="button"
-        onClick={onBack}
-        className="inline-flex items-center gap-1.5 text-xs font-semibold text-cv-text-muted hover:text-white transition-colors cursor-pointer"
-      >
-        <ArrowLeft className="w-4 h-4" />
-        <span>Back to Watch</span>
-      </button>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={onBack}
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-cv-text-muted hover:text-white transition-colors cursor-pointer"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>Back to Watch</span>
+        </button>
+        {hasDesktopDm && onOpenPcDownloads && (
+          <button
+            type="button"
+            onClick={onOpenPcDownloads}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cv-surface border border-cv-glass-border hover:border-cv-emerald/50 text-xs font-semibold text-cv-emerald transition-colors cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>PC Download Manager</span>
+          </button>
+        )}
+      </div>
 
       {isLoadingDetail && !detail ? (
         <div className="py-20 flex items-center justify-center">
@@ -582,7 +603,7 @@ export function DownloadCenterScreen({
                     <a
                       key={`dc_pack_${link.id}`}
                       href={cloudHref}
-                      onClick={(e) => {
+                      onClick={async (e) => {
                         if (useCloudDownloader && onOpenDownloadServer) {
                           e.preventDefault();
                           onOpenDownloadServer({
@@ -594,6 +615,22 @@ export function DownloadCenterScreen({
                             path: detail?.path || path,
                             poster: displayPoster,
                           });
+                          return;
+                        }
+                        if (hasDesktopDm && !link.isGateway) {
+                          e.preventDefault();
+                          const res = await startDirectPcDownload({
+                            url: link.url,
+                            filename: packFileName,
+                            title: `${displayTitle} (Complete Pack)`,
+                            poster: displayPoster,
+                            quality: link.quality,
+                          });
+                          onShowToast(
+                            res.ok
+                              ? `Added ${link.quality} pack to PC Download Manager`
+                              : res.error || 'Could not start pack download'
+                          );
                           return;
                         }
                         onShowToast(`Starting ${link.quality} ZIP pack download…`);
@@ -688,7 +725,7 @@ export function DownloadCenterScreen({
                     target={openInNewTab ? '_blank' : undefined}
                     rel={openInNewTab ? 'noopener noreferrer' : undefined}
                     download={useCloudDownloader || link.isGateway ? undefined : link.filename}
-                    onClick={(e) => {
+                    onClick={async (e) => {
                       if (useCloudDownloader && onOpenDownloadServer) {
                         e.preventDefault();
                         onOpenDownloadServer({
@@ -701,6 +738,22 @@ export function DownloadCenterScreen({
                           poster: displayPoster,
                           fallbackMp4Url: fallbackMp4 || undefined,
                         });
+                        return;
+                      }
+                      if (hasDesktopDm && !link.isGateway) {
+                        e.preventDefault();
+                        const res = await startDirectPcDownload({
+                          url: link.url,
+                          filename: link.filename,
+                          title: displayTitle,
+                          poster: displayPoster,
+                          quality: link.quality,
+                        });
+                        onShowToast(
+                          res.ok
+                            ? `Added ${link.quality} download to PC Download Manager`
+                            : res.error || 'Could not start PC download'
+                        );
                         return;
                       }
                       onShowToast(

@@ -4,6 +4,7 @@ import {
   Check,
   Copy,
   Download,
+  HardDrive,
   HardDriveDownload,
   Loader2,
   Pause,
@@ -13,7 +14,13 @@ import {
   ShieldCheck,
   Zap,
 } from 'lucide-react';
-import { formatFileSize, resolveEndpointUrl, sanitizeMediaUrl } from '../data/contentRules';
+import {
+  formatFileSize,
+  getDesktopDownloadManager,
+  resolveEndpointUrl,
+  sanitizeMediaUrl,
+  startDirectPcDownload,
+} from '../data/contentRules';
 import { buildDownloadId } from '../data/offlineDownloadManager';
 import { useAppStore } from '../data/store';
 
@@ -39,6 +46,7 @@ interface DownloadServerScreenProps {
   fallbackMp4Url?: string;
   onBack: () => void;
   onPlayOffline?: (path: string, title: string, offlineId: string) => void;
+  onOpenPcDownloads?: () => void;
   onShowToast: (msg: string) => void;
 }
 
@@ -53,9 +61,12 @@ export function DownloadServerScreen({
   fallbackMp4Url = '',
   onBack,
   onPlayOffline,
+  onOpenPcDownloads,
   onShowToast,
 }: DownloadServerScreenProps) {
   const { offlineDownloads, startOrResumeDownload, pauseDownload, resumeDownload } = useAppStore();
+  const hasDesktopDm = Boolean(getDesktopDownloadManager());
+  const [queuedOnPc, setQueuedOnPc] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
@@ -413,14 +424,44 @@ export function DownloadServerScreen({
             <a
               href={fullDownloadUrl}
               download={downloadFilename}
-              onClick={() => onShowToast(`Starting download from ${activeServer.name}…`)}
+              onClick={async (e) => {
+                if (!hasDesktopDm) {
+                  onShowToast(`Downloading directly to your PC Downloads folder…`);
+                  return;
+                }
+                e.preventDefault();
+                const res = await startDirectPcDownload({
+                  url: fullDownloadUrl,
+                  filename: downloadFilename,
+                  title: title || downloadFilename,
+                  poster,
+                  quality: resolvedQuality || 'HD',
+                });
+                if (res.ok) {
+                  setQueuedOnPc(true);
+                  onShowToast(`Added "${title || downloadFilename}" to PC Download Manager`);
+                } else {
+                  onShowToast(res.error || 'Could not start PC download');
+                }
+              }}
               className="w-full h-12 rounded-2xl bg-gradient-to-r from-[#EF4444] to-[#DC2626] hover:from-[#F87171] hover:to-[#EF4444] text-white font-display font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg shadow-red-950/50 transition-all"
             >
               <Download className="w-4 h-4" />
               <span>
-                Download Now {resolvedSize ? `(${resolvedSize})` : ''}
+                {hasDesktopDm ? 'Download to PC' : 'Download Now'} {resolvedSize ? `(${resolvedSize})` : ''}
               </span>
             </a>
+
+            {queuedOnPc && onOpenPcDownloads && (
+              <button
+                type="button"
+                onClick={onOpenPcDownloads}
+                className="w-full h-10 rounded-xl bg-cv-emerald/15 border border-cv-emerald/45 hover:bg-cv-emerald/25 text-cv-emerald text-xs font-display font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <HardDrive className="w-3.5 h-3.5" />
+                <span>Open PC Download Manager</span>
+              </button>
+            )}
 
             <div className="grid grid-cols-2 gap-2.5">
               {offlineId && (
@@ -506,8 +547,10 @@ export function DownloadServerScreen({
 
             <p className="text-[11px] text-cv-text-muted text-center pt-1">
               {isArchiveFile
-                ? 'Extract this ZIP archive with ZArchiver or Files app after downloading via MovieStream BD.'
-                : 'Downloaded directly through MovieStream BD with full pause & resume support.'}
+                ? 'Extract this ZIP archive after downloading directly to your PC.'
+                : hasDesktopDm
+                  ? 'Saves straight to your PC folder with pause, resume, speed & folder controls inside Download Manager.'
+                  : 'Saves directly to your PC Downloads folder (press Ctrl+J in your browser to track progress).'}
             </p>
           </div>
         )}

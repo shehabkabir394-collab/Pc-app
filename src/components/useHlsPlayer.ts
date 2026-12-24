@@ -623,15 +623,18 @@ export function useHlsPlayer({
             return;
           }
           const SmartHlsLoader = createSmartHlsLoader(Hls);
+          const isLinuxClient =
+            typeof document !== 'undefined' &&
+            document.documentElement.classList.contains('msbd-linux');
           hls = new Hls({
             enableWorker: true,
             lowLatencyMode: false,
             startFragPrefetch: true,
             capLevelToPlayerSize: true,
-            maxBufferLength: 45,
-            maxMaxBufferLength: 120,
-            maxBufferSize: 80 * 1000 * 1000,
-            backBufferLength: 30,
+            maxBufferLength: isLinuxClient ? 28 : 45,
+            maxMaxBufferLength: isLinuxClient ? 60 : 120,
+            maxBufferSize: isLinuxClient ? 45 * 1000 * 1000 : 80 * 1000 * 1000,
+            backBufferLength: isLinuxClient ? 15 : 30,
             maxBufferHole: 0.5,
             highBufferWatchdogPeriod: 2,
             abrEwmaDefaultEstimate: preferLowQuality ? 420_000 : 650_000,

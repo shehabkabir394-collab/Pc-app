@@ -379,7 +379,7 @@ export type AppRoute =
   | { name: 'catalog'; category?: string; ranking?: string; query?: string }
   | { name: 'platform'; platformName: string }
   | { name: 'sports'; leagueId?: string }
-  | { name: 'downloads'; initialTab?: 'all' | 'offline' | 'favorites' | 'watchLater' }
+  | { name: 'downloads'; initialTab?: 'all' | 'pc' | 'offline' | 'favorites' | 'watchLater' }
   | { name: 'account' }
   | { name: 'watch'; path: string; title?: string; offlineId?: string }
   | { name: 'downloadCenter'; path: string; title?: string; episodeIndex?: number }

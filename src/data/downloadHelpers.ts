@@ -560,11 +560,19 @@ export async function downloadVerifiedChunked(opts: {
                 headers: { Range: `bytes=${offset}-${end}` },
                 signal: opts.signal,
               });
-              if (!r.ok && r.status !== 206) {
-                throw new Error(`HTTP ${r.status}`);
+              if (r.status !== 206) {
+                throw new Error(`Expected HTTP 206 for chunk, got ${r.status}`);
+              }
+              const chunkRange = r.headers.get('content-range') || '';
+              const chunkMatch = chunkRange.match(/bytes\s+(\d+)-/i);
+              if (chunkMatch && Number(chunkMatch[1]) !== offset) {
+                throw new Error('Server returned mismatched byte range');
               }
               const arrBuf = await r.arrayBuffer();
               const u8 = new Uint8Array(arrBuf);
+              if (u8.byteLength === 0) {
+                throw new Error('Empty chunk received');
+              }
               if (offset === 0 && looksLikeErrorTextBytes(u8)) {
                 throw new Error('Invalid media chunk');
               }
@@ -593,6 +601,9 @@ export async function downloadVerifiedChunked(opts: {
           });
         }
 
+        if (offset < totalBytes) {
+          throw new Error('Download incomplete before full file size');
+        }
         return new Blob(chunks, { type: 'video/mp4' });
       }
 
@@ -635,6 +646,13 @@ export async function downloadVerifiedChunked(opts: {
             });
           }
         }
+      }
+
+      if (len > 0 && received < len) {
+        throw new Error(`Download truncated (${received} / ${len} bytes)`);
+      }
+      if (received <= 0) {
+        throw new Error('Empty download stream');
       }
 
       const elapsed = Math.max(0.1, (performance.now() - startedAt) / 1000);

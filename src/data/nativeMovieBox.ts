@@ -489,20 +489,58 @@ async function resolveTargetNative(
   if (items.length === 0) return null;
   const targetExact = exactTitleKey(cleanTitle);
   const targetCanon = canonicalTitleKey(cleanTitle);
-  const sorted = [...items].sort((a, b) => {
-    const aT = String(a?.title || a?.name || '');
-    const bT = String(b?.title || b?.name || '');
-    const aScore =
-      (exactTitleKey(aT) === targetExact ? 4 : 0) +
-      (canonicalTitleKey(aT) === targetCanon ? 2 : 0) +
-      (a?.hasResource !== false ? 1 : 0);
-    const bScore =
-      (exactTitleKey(bT) === targetExact ? 4 : 0) +
-      (canonicalTitleKey(bT) === targetCanon ? 2 : 0) +
-      (b?.hasResource !== false ? 1 : 0);
-    return bScore - aScore;
-  });
-  const best = sorted[0];
+  const targetYearMatch = String(title || '').match(/\b(19\d{2}|20\d{2})\b/);
+  const targetYear = targetYearMatch ? targetYearMatch[1] : '';
+  const targetTokens = new Set(
+    targetCanon
+      .replace(/\|[sp]\d+/g, ' ')
+      .replace(/\|\d{4}/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length >= 2)
+  );
+
+  const scored = items
+    .map((cand: any) => {
+      const cTitle = String(cand?.title || cand?.name || '');
+      if (!cTitle) return null;
+      const cExact = exactTitleKey(cTitle);
+      const cCanon = canonicalTitleKey(cTitle);
+      const cYearMatch = `${cand?.releaseDate || ''} ${cTitle}`.match(/\b(19\d{2}|20\d{2})\b/);
+      const cYear = cYearMatch ? cYearMatch[1] : '';
+
+      const isExact = cExact === targetExact && Boolean(targetExact);
+      const isCanon = cCanon === targetCanon && Boolean(targetCanon);
+      const yearMismatch = Boolean(targetYear && cYear && Math.abs(Number(targetYear) - Number(cYear)) > 1);
+      if (yearMismatch && !isExact) return null;
+
+      const cTokens = new Set(
+        cCanon
+          .replace(/\|[sp]\d+/g, ' ')
+          .replace(/\|\d{4}/g, ' ')
+          .split(/\s+/)
+          .filter((w) => w.length >= 2)
+      );
+      let shared = 0;
+      for (const tok of targetTokens) {
+        if (cTokens.has(tok)) shared += 1;
+      }
+      const overlap = targetTokens.size > 0 ? shared / Math.max(targetTokens.size, cTokens.size) : 0;
+
+      if (!isExact && !isCanon && (overlap < 0.85 || shared < 2)) {
+        return null;
+      }
+      const score =
+        (isExact ? 100 : 0) +
+        (isCanon ? 80 : 0) +
+        (targetYear && cYear === targetYear ? 20 : 0) +
+        Math.round(overlap * 40) +
+        (cand?.hasResource !== false ? 5 : 0);
+      return { cand, score };
+    })
+    .filter((entry: { cand: any; score: number } | null): entry is { cand: any; score: number } => entry !== null)
+    .sort((a: { score: number }, b: { score: number }) => b.score - a.score);
+
+  const best = scored[0]?.cand;
   if (!best?.subjectId) return null;
   return {
     subjectId: String(best.subjectId),

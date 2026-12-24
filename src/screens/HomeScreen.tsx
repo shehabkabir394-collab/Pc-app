@@ -77,6 +77,7 @@ export function HomeScreen({
   const [liveTop10, setLiveTop10] = useState<MediaItem[]>(() =>
     (MovieApiService.peekHomeFeed(prefs.apiLanguage, effectiveFamilySafe, kidsMode)?.trending || []).slice(0, 10)
   );
+  const [trendingUpdatedAtMs, setTrendingUpdatedAtMs] = useState<number>(0);
   const [isLoading, setIsLoading] = useState(
     () => !MovieApiService.peekHomeFeed(prefs.apiLanguage, effectiveFamilySafe, kidsMode)
   );
@@ -146,6 +147,7 @@ export function HomeScreen({
       (snap) => {
         if (snap.items.length > 0) {
           setLiveTop10(snap.items.slice(0, 10));
+          setTrendingUpdatedAtMs(snap.updatedAtMs || Date.now());
         }
       }
     );
@@ -607,35 +609,21 @@ export function HomeScreen({
             <section className="space-y-3 cv-perf-shelf">
               <SectionHeaderRow
                 title="Trending Top 10"
-                badge="LIVE · TOP 10"
+                badge={
+                  trendingUpdatedAtMs > 0
+                    ? `LIVE CHART · ${new Date(trendingUpdatedAtMs).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        second: '2-digit',
+                      })}`
+                    : 'LIVE CHART'
+                }
                 badgeLive
                 actionLabel="Charts ›"
                 onActionClick={() => onOpenRanking('top')}
               />
               <HorizontalScrollRow className="gap-3">
-                {(() => {
-                  if (liveTop10.length === 0) return feed.trending.slice(0, 10);
-                  const mlbdTrend = feed.trending.filter((x) =>
-                    (x.path || '').toLowerCase().startsWith('/mlbd/')
-                  );
-                  if (mlbdTrend.length === 0) return liveTop10.slice(0, 10);
-                  const out: typeof liveTop10 = [];
-                  const seen = new Set<string>();
-                  const add = (it: (typeof liveTop10)[number]) => {
-                    const key = (it.title || it.path || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
-                    if (!key || seen.has(key)) return;
-                    seen.add(key);
-                    out.push(it);
-                  };
-                  let i = 0;
-                  let j = 0;
-                  while (out.length < 10 && (i < liveTop10.length || j < mlbdTrend.length)) {
-                    if (i < liveTop10.length) add(liveTop10[i++]);
-                    if (out.length < 10 && j < mlbdTrend.length) add(mlbdTrend[j++]);
-                    if (out.length < 10 && i < liveTop10.length) add(liveTop10[i++]);
-                  }
-                  return out.slice(0, 10);
-                })().map((item, idx) => (
+                {(liveTop10.length > 0 ? liveTop10 : feed.trending).slice(0, 10).map((item, idx) => (
                   <MoviePosterCard
                     key={`tr_${item.path}_${item.id}`}
                     item={item}

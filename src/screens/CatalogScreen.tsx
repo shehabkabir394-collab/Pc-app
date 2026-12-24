@@ -247,6 +247,7 @@ export function CatalogScreen({
   ]);
 
   // Live real-time chart updates when viewing Top 10 or Trending page 1
+  const [liveChartUpdatedAtMs, setLiveChartUpdatedAtMs] = useState<number>(0);
   useEffect(() => {
     if (debouncedQuery || page !== 1 || (ranking !== 'top' && ranking !== 'trending')) {
       return;
@@ -265,6 +266,7 @@ export function CatalogScreen({
             hasMore: false,
             isFromFallback: false,
           });
+          setLiveChartUpdatedAtMs(snap.updatedAtMs || Date.now());
           setIsLoading(false);
         }
       }
@@ -328,9 +330,15 @@ export function CatalogScreen({
               </span>
             )}
             {!debouncedQuery && (ranking === 'top' || ranking === 'trending') && (
-              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-cv-emerald/15 border border-cv-emerald/35 font-mono text-[10px] font-bold text-cv-emerald shrink-0">
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-cv-emerald/15 border border-cv-emerald/35 font-mono text-[10px] font-bold text-cv-emerald shrink-0 tabular-nums">
                 <span className="w-1.5 h-1.5 rounded-full bg-cv-emerald animate-pulse" />
-                LIVE
+                {liveChartUpdatedAtMs > 0
+                  ? `LIVE · ${new Date(liveChartUpdatedAtMs).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      second: '2-digit',
+                    })}`
+                  : 'LIVE'}
               </span>
             )}
           </div>
@@ -528,11 +536,22 @@ export function CatalogScreen({
             isLoading ? 'opacity-60 pointer-events-none' : 'opacity-100'
           }`}
         >
-          {visibleItems.map((item) => (
+          {visibleItems.map((item, idx) => (
             <MoviePosterCard
               key={`${item.path}_${item.id}`}
               item={item}
-              onClick={() => onOpenWatch(item)}
+              rankNumber={
+                !debouncedQuery &&
+                selectedLetter === 'ALL' &&
+                page === 1 &&
+                (ranking === 'top' || ranking === 'trending')
+                  ? idx + 1
+                  : undefined
+              }
+              onClick={() => {
+                MovieApiService.reportTrendingActivity(item, 'view');
+                onOpenWatch(item);
+              }}
             />
           ))}
         </div>

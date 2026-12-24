@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
   Download,
@@ -13,8 +13,9 @@ import {
 import type { OfflineDownloadEntity, WatchlistEntity } from '../types/media';
 import { formatFileSize, resolveApiUrl } from '../data/contentRules';
 import { useAppStore } from '../data/store';
+import { PcDownloadManager, usePcDownloadsSnapshot } from '../components/PcDownloadManager';
 
-type SavedTab = 'all' | 'offline' | 'favorites' | 'watchLater';
+type SavedTab = 'all' | 'pc' | 'offline' | 'favorites' | 'watchLater';
 
 interface DownloadsScreenProps {
   initialTab?: SavedTab;
@@ -42,6 +43,11 @@ export function DownloadsScreen({
 
   const [activeTab, setActiveTab] = useState<SavedTab>(initialTab);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const pcSnapshot = usePcDownloadsSnapshot();
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
 
   const favorites = useMemo(
     () => watchlist.filter((w) => w.folder === 'favorites'),
@@ -92,15 +98,29 @@ export function DownloadsScreen({
     reader.readAsText(file);
   };
 
-  const tabs: ReadonlyArray<{ key: SavedTab; label: string; count: number }> = [
-    { key: 'all', label: 'All', count: watchlist.length + offlineDownloads.length },
+  const tabs: ReadonlyArray<{ key: SavedTab; label: string; count?: number }> = [
+    {
+      key: 'all',
+      label: 'All',
+      count:
+        watchlist.length +
+        offlineDownloads.length +
+        (pcSnapshot.isDesktopDmAvailable ? pcSnapshot.items.length : 0),
+    },
+    {
+      key: 'pc',
+      label: 'PC Downloads',
+      count: pcSnapshot.isDesktopDmAvailable ? pcSnapshot.items.length : undefined,
+    },
     { key: 'offline', label: 'Offline', count: offlineDownloads.length },
     { key: 'favorites', label: 'Favorites', count: favorites.length },
     { key: 'watchLater', label: 'Watch Later', count: watchLater.length },
   ];
 
+  const showPcSection =
+    activeTab === 'pc' || (activeTab === 'all' && pcSnapshot.isDesktopDmAvailable);
   const showOfflineSection = activeTab === 'all' || activeTab === 'offline';
-  const showWatchlistSection = activeTab !== 'offline';
+  const showWatchlistSection = activeTab !== 'offline' && activeTab !== 'pc';
 
   return (
     <div className="max-w-5xl mx-auto px-4 md:px-6 py-5 pb-12 space-y-5">
@@ -110,7 +130,7 @@ export function DownloadsScreen({
           <div className="flex items-center gap-2">
             <span className="w-1 h-5 rounded-full bg-cv-accent-red shrink-0" />
             <h1 className="font-display font-bold text-xl md:text-2xl text-white">
-              My List &amp; Offline Saves
+              {activeTab === 'pc' ? 'PC Download Manager' : 'My List & Downloads'}
             </h1>
           </div>
           <p className="text-xs text-cv-text-muted mt-0.5 pl-3">
@@ -161,17 +181,24 @@ export function DownloadsScreen({
               }`}
             >
               <span>{tab.label}</span>
-              <span
-                className={`px-1.5 py-0.5 rounded-full font-mono text-[10px] tabular-nums ${
-                  active ? 'bg-black/25 text-white' : 'bg-cv-surface-elevated text-cv-text-muted'
-                }`}
-              >
-                {tab.count}
-              </span>
+              {typeof tab.count === 'number' && (
+                <span
+                  className={`px-1.5 py-0.5 rounded-full font-mono text-[10px] tabular-nums ${
+                    active ? 'bg-black/25 text-white' : 'bg-cv-surface-elevated text-cv-text-muted'
+                  }`}
+                >
+                  {tab.count}
+                </span>
+              )}
             </button>
           );
         })}
       </div>
+
+      {/* Native PC Download Manager Section */}
+      {showPcSection && (
+        <PcDownloadManager snapshot={pcSnapshot} onShowToast={onShowToast} />
+      )}
 
       {/* Offline Downloads Section */}
       {showOfflineSection && (

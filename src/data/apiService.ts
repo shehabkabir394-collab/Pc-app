@@ -1229,17 +1229,21 @@ export const MovieApiService = {
       .map(parseMediaItem)
       .filter((i): i is MediaItem => i !== null);
 
-    const trendingRawPool = [
-      ...arr(payload, 'trending'),
-      ...arr(payload, 'mlbdTrending'),
-      ...arr(payload, 'popular'),
-      ...arr(payload, 'hot'),
-      ...(curatedObj ? arr(curatedObj, 'trending') : []),
-      ...arr(payload, 'recentlyUploaded'),
-    ];
-    const trending = trendingRawPool
+    const primaryTrendingRaw = arr(payload, 'trending')
       .map(parseMediaItem)
       .filter((i): i is MediaItem => i !== null);
+    const trendingFallbackPool =
+      primaryTrendingRaw.length > 0
+        ? primaryTrendingRaw
+        : [
+            ...arr(payload, 'mlbdTrending'),
+            ...arr(payload, 'popular'),
+            ...arr(payload, 'hot'),
+            ...(curatedObj ? arr(curatedObj, 'trending') : []),
+          ]
+            .map(parseMediaItem)
+            .filter((i): i is MediaItem => i !== null);
+    const trending = trendingFallbackPool;
 
     const upcoming = arr(payload, 'upcoming')
       .map(parseMediaItem)
@@ -1414,7 +1418,7 @@ export const MovieApiService = {
 
     const trendingBase = kidsMode ? [...kidsSeedPool, ...trending] : trending;
     const trendingCandidates = filterItems(
-      kidsMode ? trendingBase : interleaveMedia(trendingBase, mlbdTrendingSorted, 18),
+      trendingBase,
       effectiveSafe,
       '',
       kidsMode
@@ -2713,7 +2717,7 @@ export const MovieApiService = {
       pollTimer = setInterval(() => {
         if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
         runFetch(true);
-      }, 25_000);
+      }, 15_000);
     };
 
     const connectSse = () => {
@@ -2759,7 +2763,7 @@ export const MovieApiService = {
             reconnectTimer = setTimeout(() => {
               reconnectTimer = null;
               connectSse();
-            }, 15_000);
+            }, 8_000);
           }
         };
       } catch {

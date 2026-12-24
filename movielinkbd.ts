@@ -212,7 +212,7 @@ function sanitizeRangeHeader(raw: string | undefined): string {
 async function fetchWithSafeRedirects(
   startUrl: string,
   opts: { method: 'GET' | 'HEAD'; headers: Record<string, string>; signal?: AbortSignal },
-  maxHops = 3
+  maxHops = 6
 ): Promise<globalThis.Response> {
   let current = startUrl;
   for (let hop = 0; hop <= maxHops; hop++) {
@@ -1335,22 +1335,41 @@ export function createMovieLinkBdRouter(): Router {
     isDownload: boolean,
     rawFilename: string
   ): Promise<void> {
-    const headers: Record<string, string> = {
+    if (isDownload) {
+      req.setTimeout(0);
+      res.setTimeout(0);
+      res.socket?.setKeepAlive?.(true, 30_000);
+    }
+
+    const baseHeaders: Record<string, string> = {
       'User-Agent': UA,
       Referer: `${latestMlbdOrigin}/`,
       Origin: latestMlbdOrigin,
       Accept: '*/*',
     };
+    const headers: Record<string, string> = { ...baseHeaders };
     const safeRange = sanitizeRangeHeader(
       typeof req.headers.range === 'string' ? req.headers.range : undefined
     );
     if (safeRange) headers.Range = safeRange;
 
+    let clientClosed = false;
+    let controller = new AbortController();
+    const connectTimer = setTimeout(() => controller.abort(), 16_000);
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        clientClosed = true;
+        controller.abort();
+      }
+    });
+
     try {
       const upstream = await fetchWithSafeRedirects(targetUrl, {
         method: req.method === 'HEAD' ? 'HEAD' : 'GET',
         headers,
+        signal: controller.signal,
       });
+      clearTimeout(connectTimer);
       if (!upstream.ok && upstream.status !== 206) {
         res.status(upstream.status).send(`Upstream HTTP ${upstream.status}`);
         return;
@@ -1370,6 +1389,9 @@ export function createMovieLinkBdRouter(): Router {
       res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Content-Disposition');
       res.setHeader('Content-Type', responseCt);
       res.setHeader('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');
+      if (isDownload) {
+        res.setHeader('Cache-Control', 'no-store');
+      }
       const len = upstream.headers.get('content-length');
       const range = upstream.headers.get('content-range');
       if (len) res.setHeader('Content-Length', len);
@@ -1384,19 +1406,169 @@ export function createMovieLinkBdRouter(): Router {
         res.end();
         return;
       }
-      const nodeStream = Readable.fromWeb(
-        upstream.body as unknown as import('node:stream/web').ReadableStream
-      );
-      nodeStream.on('error', () => {
-        if (!res.headersSent) res.status(502).send('Stream proxy interrupted');
-        else res.destroy();
-      });
-      res.on('close', () => {
-        if (!nodeStream.destroyed) nodeStream.destroy();
-      });
-      nodeStream.pipe(res);
+
+      if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+      // Determine exact expected byte span for seamless Range resume on dropped CDN connections
+      let startByte = 0;
+      let endByte: number | null = null;
+      let expectedBytes = 0;
+      let canRetry = (upstream.headers.get('accept-ranges') || '').toLowerCase() !== 'none' || upstream.status === 206;
+      const crMatch = (range || '').match(/bytes\s+(\d+)-(\d+)\/(\d+|\*)/i);
+      if (crMatch) {
+        const s = Number(crMatch[1]);
+        const e = Number(crMatch[2]);
+        if (Number.isFinite(s) && Number.isFinite(e) && e >= s) {
+          startByte = s;
+          endByte = e;
+          expectedBytes = e - s + 1;
+          canRetry = true;
+        }
+      } else {
+        const clNum = Number(len || 0);
+        if (Number.isFinite(clNum) && clNum > 0) {
+          expectedBytes = clNum;
+          endByte = clNum - 1;
+        }
+      }
+
+      let currentResp = upstream;
+      let sentBytes = 0;
+      let retries = 0;
+      const maxRetries = 6;
+      const stallTimeoutMs = 35_000;
+
+      while (true) {
+        if (clientClosed || res.destroyed || res.writableEnded) {
+          if (currentResp.body) void currentResp.body.cancel().catch(() => {});
+          return;
+        }
+        const body = currentResp.body;
+        if (!body) {
+          if (expectedBytes > 0 && sentBytes < expectedBytes) {
+            if (!res.writableEnded && !res.destroyed) res.destroy(new Error('Stream body missing'));
+            return;
+          }
+          if (!res.writableEnded) res.end();
+          return;
+        }
+
+        const reader = body.getReader();
+        let streamError: unknown = null;
+
+        try {
+          while (true) {
+            if (clientClosed || res.destroyed || res.writableEnded) {
+              void reader.cancel().catch(() => {});
+              return;
+            }
+            let stallTimer: ReturnType<typeof setTimeout> | null = null;
+            const readRes = await Promise.race([
+              reader.read(),
+              new Promise<never>((_resolve, reject) => {
+                stallTimer = setTimeout(() => {
+                  void reader.cancel().catch(() => {});
+                  reject(new Error('MLBD stream stalled'));
+                }, stallTimeoutMs);
+              }),
+            ]).finally(() => {
+              if (stallTimer) clearTimeout(stallTimer);
+            });
+            if (readRes.done) break;
+            if (readRes.value && readRes.value.byteLength > 0 && !res.destroyed && !res.writableEnded) {
+              let chunk = Buffer.from(readRes.value);
+              if (expectedBytes > 0 && sentBytes + chunk.byteLength > expectedBytes) {
+                const allowed = expectedBytes - sentBytes;
+                if (allowed <= 0) break;
+                chunk = chunk.subarray(0, allowed);
+              }
+              const ok = res.write(chunk);
+              sentBytes += chunk.byteLength;
+              if (!ok && !res.destroyed && !res.writableEnded) {
+                await new Promise<void>((resolve) => {
+                  const doneDrain = () => {
+                    res.off('drain', doneDrain);
+                    res.off('close', doneDrain);
+                    res.off('error', doneDrain);
+                    resolve();
+                  };
+                  res.once('drain', doneDrain);
+                  res.once('close', doneDrain);
+                  res.once('error', doneDrain);
+                });
+              }
+              if (expectedBytes > 0 && sentBytes >= expectedBytes) {
+                void reader.cancel().catch(() => {});
+                break;
+              }
+            }
+          }
+        } catch (err) {
+          streamError = err;
+          void reader.cancel().catch(() => {});
+        }
+
+        if (clientClosed || res.destroyed || res.writableEnded) return;
+        const complete = expectedBytes > 0 ? sentBytes >= expectedBytes : !streamError;
+        if (complete) {
+          if (!res.writableEnded) res.end();
+          return;
+        }
+
+        if (!canRetry || retries >= maxRetries || sentBytes <= 0) {
+          if (!res.writableEnded && !res.destroyed) {
+            res.destroy(new Error('Stream proxy truncated before completion'));
+          }
+          return;
+        }
+
+        retries += 1;
+        await new Promise((r) => setTimeout(r, Math.min(8000, 600 * retries)));
+        if (clientClosed || res.destroyed || res.writableEnded) return;
+
+        const resumeStart = startByte + sentBytes;
+        const resumeRange =
+          endByte !== null && endByte >= resumeStart
+            ? `bytes=${resumeStart}-${endByte}`
+            : `bytes=${resumeStart}-`;
+
+        controller = new AbortController();
+        const retryTimer = setTimeout(() => controller.abort(), 16_000);
+        try {
+          const nextResp = await fetchWithSafeRedirects(targetUrl, {
+            method: 'GET',
+            headers: { ...baseHeaders, Range: resumeRange },
+            signal: controller.signal,
+          });
+          clearTimeout(retryTimer);
+          if (nextResp.status !== 206 || !nextResp.body) {
+            if (nextResp.body) void nextResp.body.cancel().catch(() => {});
+            if (
+              nextResp.status >= 400 &&
+              nextResp.status < 500 &&
+              nextResp.status !== 408 &&
+              nextResp.status !== 429
+            ) {
+              canRetry = false;
+            }
+            continue;
+          }
+          const nextCr = nextResp.headers.get('content-range') || '';
+          const nextMatch = nextCr.match(/bytes\s+(\d+)-/i);
+          if (!nextMatch || Number(nextMatch[1]) !== resumeStart) {
+            void nextResp.body.cancel().catch(() => {});
+            canRetry = false;
+            continue;
+          }
+          currentResp = nextResp;
+        } catch {
+          clearTimeout(retryTimer);
+        }
+      }
     } catch {
+      clearTimeout(connectTimer);
       if (!res.headersSent) res.status(502).send('Stream proxy interrupted');
+      else if (!res.writableEnded && !res.destroyed) res.destroy(new Error('Stream proxy interrupted'));
     }
   }
 

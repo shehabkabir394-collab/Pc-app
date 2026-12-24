@@ -279,11 +279,14 @@ export function WatchScreen({
   const [hlsAudioTracks, setHlsAudioTracks] = useState<HlsAudioTrackOption[]>([]);
   const [activeHlsAudioId, setActiveHlsAudioId] = useState<number>(-1);
   const [ambientMode, setAmbientMode] = useState<boolean>(() => {
+    const isLinuxClient =
+      typeof document !== 'undefined' &&
+      document.documentElement.classList.contains('msbd-linux');
     try {
       const saved = localStorage.getItem('cv_ambient_mode_v1');
-      return saved === null ? true : saved === '1' || saved === 'true';
+      return saved === null ? !isLinuxClient : saved === '1' || saved === 'true';
     } catch {
-      return true;
+      return !isLinuxClient;
     }
   });
 
@@ -2775,7 +2778,10 @@ function WebsiteVideoPlayerBox({
 
   // Ambient Mode live frame sampler (draws low-res video frame onto blurred ambient canvas)
   useEffect(() => {
-    if (!ambientMode || isFullscreen) return;
+    const isLinuxClient =
+      typeof document !== 'undefined' &&
+      document.documentElement.classList.contains('msbd-linux');
+    if (!ambientMode || isFullscreen || isLinuxClient || isBuffering) return;
     let active = true;
     const drawFrame = () => {
       if (!active) return;
@@ -2794,12 +2800,12 @@ function WebsiteVideoPlayerBox({
       }
     };
     drawFrame();
-    const interval = isPlaying ? setInterval(drawFrame, 220) : null;
+    const interval = isPlaying ? setInterval(drawFrame, 350) : null;
     return () => {
       active = false;
       if (interval) clearInterval(interval);
     };
-  }, [ambientMode, isFullscreen, isPlaying, src, reloadKey]);
+  }, [ambientMode, isFullscreen, isPlaying, isBuffering, src, reloadKey]);
 
   const progressPct = durationSec > 0 ? Math.min(100, (currentSec / durationSec) * 100) : 0;
   const ambientPrimary = paletteColors?.[0] || '#ef4444';
@@ -2837,7 +2843,7 @@ function WebsiteVideoPlayerBox({
               onError={(e) => {
                 e.currentTarget.style.display = 'none';
               }}
-              className="absolute inset-2 w-full h-full object-cover blur-[44px] saturate-150 scale-110 opacity-50 transition-opacity duration-500"
+              className="cv-ambient-heavy absolute inset-2 w-full h-full object-cover blur-[44px] saturate-150 scale-110 opacity-50 transition-opacity duration-500"
             />
           )}
           {/* Real-time sampled video frame canvas */}
@@ -2845,7 +2851,7 @@ function WebsiteVideoPlayerBox({
             ref={ambientCanvasRef}
             width={24}
             height={14}
-            className={`absolute inset-2 w-full h-full object-cover blur-[44px] saturate-[1.85] contrast-110 scale-110 transition-opacity duration-500 ${
+            className={`cv-ambient-heavy absolute inset-2 w-full h-full object-cover blur-[44px] saturate-[1.85] contrast-110 scale-110 transition-opacity duration-500 ${
               hasAmbientFrame ? 'opacity-75' : 'opacity-0'
             }`}
           />
@@ -2876,10 +2882,10 @@ function WebsiteVideoPlayerBox({
       }}
       className={
         isCssFullscreen
-          ? 'fixed inset-0 z-[9999] w-screen h-screen bg-black overflow-hidden select-none'
+          ? 'fixed inset-0 z-[9999] w-[100dvw] h-[100dvh] bg-black overflow-hidden select-none flex items-center justify-center'
           : isNativeFullscreen
-            ? 'relative z-10 w-screen h-screen bg-black overflow-hidden select-none'
-            : `relative z-10 w-full aspect-video bg-black overflow-hidden select-none transition-all duration-300 ${
+            ? 'relative z-10 w-full h-full bg-black overflow-hidden select-none flex items-center justify-center'
+            : `relative z-10 w-full aspect-video bg-black overflow-hidden select-none ${
                 ambientMode
                   ? 'md:rounded-2xl ring-1 ring-white/12 shadow-2xl shadow-black/80'
                   : ''
@@ -2990,7 +2996,7 @@ function WebsiteVideoPlayerBox({
           if (!src || (isManagedHls && e.currentTarget.currentSrc.startsWith('blob:'))) return;
           handleSourceFailure('Unable to play this stream source in the browser.');
         }}
-        className={`w-full h-full bg-black ${isFullscreen && videoFit === 'cover' ? 'object-cover' : 'object-contain'}`}
+        className={`block w-full h-full bg-black [transform:translateZ(0)] ${isFullscreen && videoFit === 'cover' ? 'object-cover' : 'object-contain'}`}
       >
         {resolvedSubtitles.map((sub, i) =>
           sub ? (
@@ -3025,7 +3031,7 @@ function WebsiteVideoPlayerBox({
                 ? 'px-2 py-0.5 [text-shadow:0_2px_6px_rgba(0,0,0,0.98),0_0_12px_rgba(0,0,0,0.9)]'
                 : subtitleSettings.bgStyle === 'outline'
                   ? 'px-2 py-0.5 [text-shadow:-1px_-1px_0_#000,1px_-1px_0_#000,-1px_1px_0_#000,1px_1px_0_#000,0_2px_6px_rgba(0,0,0,0.95)]'
-                  : 'bg-black/80 px-3 py-1 rounded-lg backdrop-blur-[2px] shadow-lg';
+                  : 'bg-black/85 px-3 py-1 rounded-lg shadow-lg';
             return (
               <div
                 key={`cue_${idx}`}
@@ -3080,7 +3086,7 @@ function WebsiteVideoPlayerBox({
       {/* Loading / Buffering spinner */}
       {(isLoading || isBuffering) && !errorMsg && (
         <div className="absolute inset-0 z-20 flex items-center justify-center pointer-events-none">
-          <div className="w-12 h-12 rounded-full bg-black/60 backdrop-blur-sm flex items-center justify-center">
+          <div className="w-12 h-12 rounded-full bg-black/70 flex items-center justify-center">
             <Loader2 className="w-6 h-6 text-cv-accent-red animate-spin" />
           </div>
         </div>
@@ -3088,7 +3094,7 @@ function WebsiteVideoPlayerBox({
 
       {/* Error or empty-source overlay */}
       {(errorMsg || (!isLoading && !src)) && (
-        <div className="absolute inset-0 z-30 bg-black/85 backdrop-blur-sm flex flex-col items-center justify-center p-6 text-center gap-3">
+        <div className="absolute inset-0 z-30 bg-black/90 flex flex-col items-center justify-center p-6 text-center gap-3">
           <AlertCircle className="w-9 h-9 text-cv-accent-red-light" />
           <p className="text-sm font-semibold text-white max-w-md">
             {errorMsg || 'No stream source available right now. Tap Retry or try the Download links below.'}
@@ -3851,7 +3857,7 @@ function WebsiteVideoPlayerBox({
                 seekBy(-10);
               }}
               aria-label="Rewind 10 seconds"
-              className="w-11 h-11 rounded-full bg-black/55 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center backdrop-blur-sm cursor-pointer"
+              className="w-11 h-11 rounded-full bg-black/65 hover:bg-black/85 border border-white/20 text-white flex items-center justify-center cursor-pointer"
             >
               <RotateCcw className="w-5 h-5" />
             </button>
@@ -3877,7 +3883,7 @@ function WebsiteVideoPlayerBox({
                 seekBy(10);
               }}
               aria-label="Forward 10 seconds"
-              className="w-11 h-11 rounded-full bg-black/55 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center backdrop-blur-sm cursor-pointer"
+              className="w-11 h-11 rounded-full bg-black/65 hover:bg-black/85 border border-white/20 text-white flex items-center justify-center cursor-pointer"
             >
               <RotateCw className="w-5 h-5" />
             </button>

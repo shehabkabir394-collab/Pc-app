@@ -100,6 +100,41 @@
   contain: layout style paint;
 }
 
+/* Promote video elements to their own compositor layer for smoother playback & scaling */
+video {
+  transform: translateZ(0);
+  backface-visibility: hidden;
+}
+
+/* Lock CSS fullscreen strictly to the viewport with no overlap or scrollbars on small windows */
+[data-cv-css-fullscreen="1"] {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  width: 100dvw !important;
+  height: 100dvh !important;
+  max-width: none !important;
+  max-height: none !important;
+  margin: 0 !important;
+  border-radius: 0 !important;
+  z-index: 9999 !important;
+}
+
+body:has([data-cv-css-fullscreen="1"]) {
+  overflow: hidden !important;
+}
+
+/* Avoid costly software backdrop-blur readbacks over playing video on Linux desktops */
+html.msbd-linux [class*="backdrop-blur"] {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html.msbd-linux .cv-ambient-heavy {
+  display: none !important;
+}
+
 /* Hide scrollbars cleanly for horizontal shelves */
 .no-scrollbar {
   scrollbar-width: none;

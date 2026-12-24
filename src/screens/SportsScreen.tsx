@@ -552,10 +552,10 @@ function LiveSportsPlayerStage({
         data-cv-css-fullscreen={isCssFullscreen ? '1' : undefined}
         className={
           isCssFullscreen
-            ? 'fixed inset-0 z-[9999] w-screen h-screen bg-black overflow-hidden'
+            ? 'fixed inset-0 z-[9999] w-[100dvw] h-[100dvh] bg-black overflow-hidden flex items-center justify-center'
             : isNativeFullscreen
-              ? 'relative w-screen h-screen bg-black overflow-hidden'
-              : 'relative w-full aspect-video max-h-[480px] bg-black'
+              ? 'relative w-full h-full bg-black overflow-hidden flex items-center justify-center'
+              : 'relative w-full aspect-video max-h-[480px] bg-black overflow-hidden'
         }
       >
         {streamUrl && isEmbed ? (
@@ -620,7 +620,7 @@ function LiveSportsPlayerStage({
               if (!streamUrl || (isHls && e.currentTarget.currentSrc.startsWith('blob:'))) return;
               handleChannelFailure('Stream unavailable or blocked by broadcaster.');
             }}
-            className={`w-full h-full bg-black ${isFullscreen && videoFit === 'cover' ? 'object-cover' : 'object-contain'}`}
+            className={`block w-full h-full bg-black [transform:translateZ(0)] ${isFullscreen && videoFit === 'cover' ? 'object-cover' : 'object-contain'}`}
           />
         ) : (
           <div className="w-full h-full flex flex-col items-center justify-center gap-2 px-4 text-center text-cv-text-muted">
@@ -632,7 +632,7 @@ function LiveSportsPlayerStage({
 
         {streamUrl && !isEmbed && isBuffering && !errorMsg && (
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-10">
-            <div className="w-12 h-12 rounded-full bg-black/60 backdrop-blur-sm flex items-center justify-center">
+            <div className="w-12 h-12 rounded-full bg-black/70 flex items-center justify-center">
               <Loader2 className="w-6 h-6 text-cv-accent-red animate-spin" />
             </div>
           </div>
