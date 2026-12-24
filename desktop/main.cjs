@@ -332,17 +332,30 @@ function resolveAppDataRoot() {
   return path.resolve(__dirname, '..');
 }
 
-function getFreePort() {
+const PREFERRED_LOCAL_PORTS = [37419, 37420, 37421, 37422, 37423, 0];
+
+function tryBindPort(port) {
   return new Promise((resolve, reject) => {
     const srv = net.createServer();
     srv.unref();
     srv.on('error', reject);
-    srv.listen(0, '127.0.0.1', () => {
+    srv.listen(port, '127.0.0.1', () => {
       const address = srv.address();
-      const port = address && typeof address === 'object' ? address.port : 3000;
-      srv.close(() => resolve(port));
+      const boundPort = address && typeof address === 'object' ? address.port : port || 37419;
+      srv.close(() => resolve(boundPort));
     });
   });
+}
+
+async function getFreePort() {
+  for (const candidate of PREFERRED_LOCAL_PORTS) {
+    try {
+      return await tryBindPort(candidate);
+    } catch {
+      // try next fallback port
+    }
+  }
+  return tryBindPort(0);
 }
 
 function waitForServer(port, timeoutMs = 20000) {

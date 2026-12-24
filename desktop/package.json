@@ -3,6 +3,7 @@
   "productName": "MovieStream BD",
   "version": "1.0.1",
   "description": "MovieStream BD desktop app for Windows PC and laptop",
+  "homepage": "https://moviestreambd.fun",
   "main": "main.cjs",
   "author": {
     "name": "MovieStream BD",
