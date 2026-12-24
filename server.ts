@@ -7039,7 +7039,7 @@ async function createServer() {
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: false, allowedHosts: true },
+      server: { middlewareMode: true, hmr: false, ws: false, allowedHosts: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);

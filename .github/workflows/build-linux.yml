@@ -19,7 +19,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: linux-app-${{ github.ref }}
@@ -58,7 +58,8 @@ jobs:
           cp -r dist desktop/app-data/dist
           cp data/mlbd-archive.json.gz desktop/app-data/data/mlbd-archive.json.gz
           cp public/images/pwa-512x512.png desktop/icon.png
-          npx esbuild server.ts --bundle --platform=node --target=node20 --format=cjs --external:vite --outfile=desktop/app-data/server.cjs
+          npx --no-install esbuild server.ts --bundle --platform=node --target=node20 --format=cjs --external:vite --outfile=desktop/app-data/server.cjs
+          ls -lh desktop/app-data desktop/icon.png
 
       - name: Install Electron & electron-builder
         working-directory: desktop
@@ -66,14 +67,18 @@ jobs:
 
       - name: Build Linux AppImage and deb packages
         working-directory: desktop
-        run: npm run dist:linux
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          npm run dist:linux
+          ls -lh release/
 
       - name: Upload Linux packages
         uses: actions/upload-artifact@v4
         with:
           name: MovieStreamBD-Linux-App
           path: |
-            desktop/release/MovieStreamBD-Linux.AppImage
-            desktop/release/MovieStreamBD-Linux.deb
+            desktop/release/*.AppImage
+            desktop/release/*.deb
           if-no-files-found: error
           retention-days: 30

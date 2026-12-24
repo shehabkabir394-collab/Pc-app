@@ -36,8 +36,7 @@
         ]
       }
     ],
-    "icon": "icon.png",
-    "artifactName": "MovieStreamBD-${version}-${arch}.${ext}"
+    "icon": "icon.png"
   },
   "nsis": {
     "oneClick": false,
@@ -45,9 +44,6 @@
     "createDesktopShortcut": true,
     "createStartMenuShortcut": true,
     "shortcutName": "MovieStream BD",
-    "installerIcon": "icon.png",
-    "uninstallerIcon": "icon.png",
-    "installerHeaderIcon": "icon.png",
     "artifactName": "MovieStreamBD-Setup.exe"
   },
   "portable": {
@@ -70,24 +66,13 @@
     ],
     "icon": "icon.png",
     "category": "AudioVideo;Video;",
-    "maintainer": "MovieStream BD",
+    "maintainer": "MovieStream BD <contact@moviestreambd.app>",
     "synopsis": "Movies, dramas, and live sports desktop app"
   },
   "appImage": {
     "artifactName": "MovieStreamBD-Linux.AppImage"
   },
   "deb": {
-    "artifactName": "MovieStreamBD-Linux.deb",
-    "depends": [
-      "libgtk-3-0",
-      "libnotify4",
-      "libnss3",
-      "libxss1",
-      "libxtst6",
-      "xdg-utils",
-      "libatspi2.0-0",
-      "libuuid1",
-      "libsecret-1-0"
-    ]
+    "artifactName": "MovieStreamBD-Linux.deb"
   }
 }
