@@ -300,7 +300,6 @@
         <span>MovieStream<span class="accent">BD</span></span>
       </a>
       <div style="display:flex;gap:10px;">
-        <a href="https://github.com/shehabkabir394-collab/Pc-app/releases/tag/pc-latest" target="_blank" rel="noopener noreferrer" class="top-link">GitHub Releases</a>
         <a href="/" class="top-link">Open App</a>
       </div>
     </header>
@@ -317,7 +316,7 @@
       <a
         id="primary-dl-btn"
         class="primary-cta"
-        href="https://github.com/shehabkabir394-collab/Pc-app/releases/download/pc-latest/MovieStreamBD-Setup.exe"
+        href="/api/desktop-download/win-setup"
       >
         Download for Windows (.exe)
       </a>
@@ -337,7 +336,7 @@
           <a
             id="win-setup-link"
             class="btn btn-primary"
-            href="https://github.com/shehabkabir394-collab/Pc-app/releases/download/pc-latest/MovieStreamBD-Setup.exe"
+            href="/api/desktop-download/win-setup"
           >
             <span>Windows Installer (.exe)</span>
             <span class="meta">Recommended</span>
@@ -345,7 +344,7 @@
           <a
             id="win-portable-link"
             class="btn btn-secondary"
-            href="https://github.com/shehabkabir394-collab/Pc-app/releases/download/pc-latest/MovieStreamBD-Portable.exe"
+            href="/api/desktop-download/win-portable"
           >
             <span>Windows Portable (.exe)</span>
             <span class="meta">No install</span>
@@ -363,7 +362,7 @@
           <a
             id="linux-deb-link"
             class="btn btn-primary"
-            href="https://github.com/shehabkabir394-collab/Pc-app/releases/download/pc-latest/MovieStreamBD-Linux.deb"
+            href="/api/desktop-download/linux-deb"
           >
             <span>Ubuntu / Debian (.deb)</span>
             <span class="meta">Recommended</span>
@@ -371,7 +370,7 @@
           <a
             id="linux-appimage-link"
             class="btn btn-secondary"
-            href="https://github.com/shehabkabir394-collab/Pc-app/releases/download/pc-latest/MovieStreamBD-Linux.AppImage"
+            href="/api/desktop-download/linux-appimage"
           >
             <span>Portable (.AppImage)</span>
             <span class="meta">All distros</span>
@@ -399,13 +398,12 @@
 
     <footer>
       <span>MovieStream BD — Desktop Edition (Windows &amp; Linux)</span>
-      <a href="https://github.com/shehabkabir394-collab/Pc-app/releases" target="_blank" rel="noopener noreferrer">All Releases</a>
+      <a href="/">Open App</a>
     </footer>
   </div>
 
   <script>
     (function () {
-      var BASE = 'https://github.com/shehabkabir394-collab/Pc-app/releases/download/pc-latest';
       var isLinux = /linux/i.test(navigator.userAgent || '') && !/android/i.test(navigator.userAgent || '');
       var isWin = /win/i.test(navigator.userAgent || '');
 
@@ -416,12 +414,12 @@
       var linuxBadge = document.getElementById('linux-badge');
 
       if (isLinux) {
-        primaryBtn.href = BASE + '/MovieStreamBD-Linux.deb';
+        primaryBtn.href = '/api/desktop-download/linux-deb';
         primaryBtn.textContent = 'Download for Linux (.deb)';
         linuxCard.classList.add('recommended');
         linuxBadge.textContent = 'Detected OS';
       } else if (isWin) {
-        primaryBtn.href = BASE + '/MovieStreamBD-Setup.exe';
+        primaryBtn.href = '/api/desktop-download/win-setup';
         primaryBtn.textContent = 'Download for Windows (.exe)';
         winCard.classList.add('recommended');
         winBadge.textContent = 'Detected OS';
@@ -439,20 +437,15 @@
         });
       });
 
-      fetch(BASE + '/desktop-version.json', { cache: 'no-store' })
+      fetch('/api/app-update?ts=' + Date.now(), { cache: 'no-store' })
         .then(function (r) { return r.ok ? r.json() : null; })
-        .then(function (m) {
+        .then(function (res) {
+          var m = res && res.update;
           if (!m) return;
           var badge = document.getElementById('version-badge');
           var note = document.getElementById('release-note');
           if (m.version && badge) badge.textContent = 'Latest Release · v' + String(m.version).replace(/^v/i, '');
           if (m.releaseNotes && note) note.textContent = m.releaseNotes;
-          if (m.windowsSetupUrl) document.getElementById('win-setup-link').href = m.windowsSetupUrl;
-          if (m.windowsPortableUrl) document.getElementById('win-portable-link').href = m.windowsPortableUrl;
-          if (m.linuxDebUrl) document.getElementById('linux-deb-link').href = m.linuxDebUrl;
-          if (m.linuxAppImageUrl) document.getElementById('linux-appimage-link').href = m.linuxAppImageUrl;
-          if (isLinux && m.linuxDebUrl) primaryBtn.href = m.linuxDebUrl;
-          if (isWin && m.windowsSetupUrl) primaryBtn.href = m.windowsSetupUrl;
         })
         .catch(function () {});
     })();

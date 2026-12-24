@@ -3,7 +3,6 @@
   "productName": "MovieStream BD",
   "version": "1.0.1",
   "description": "MovieStream BD desktop app for Windows PC and laptop",
-  "homepage": "https://github.com/shehabkabir394-collab/Pc-app",
   "main": "main.cjs",
   "author": {
     "name": "MovieStream BD",

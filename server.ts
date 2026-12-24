@@ -7235,13 +7235,65 @@ async function createServer() {
       Number.isFinite(rawCallerBuild) && rawCallerBuild > 0
         ? Math.floor(rawCallerBuild)
         : APP_BUILD_NUMBER;
+    const { githubRepo: _hiddenRepo, ...publicPayload } = result.payload;
     res.json({
       ok: true,
       update: {
-        ...result.payload,
+        ...publicPayload,
         hasUpdate: result.payload.buildNumber > callerBuild,
       },
     });
+  });
+
+  app.get('/api/desktop-download/:target', async (req: Request, res: Response) => {
+    const target = cleanStr(String(req.params.target || ''), 40).toLowerCase();
+    const assetMap: Record<string, { field: 'windowsSetupUrl' | 'windowsPortableUrl' | 'linuxDebUrl' | 'linuxAppImageUrl'; file: string }> = {
+      'win-setup': { field: 'windowsSetupUrl', file: 'MovieStreamBD-Setup.exe' },
+      'win-portable': { field: 'windowsPortableUrl', file: 'MovieStreamBD-Portable.exe' },
+      'linux-deb': { field: 'linuxDebUrl', file: 'MovieStreamBD-Linux.deb' },
+      'linux-appimage': { field: 'linuxAppImageUrl', file: 'MovieStreamBD-Linux.AppImage' },
+    };
+    const entry = assetMap[target];
+    if (!entry) {
+      res.status(404).json({ ok: false, error: 'Unknown download target' });
+      return;
+    }
+
+    const result = await loadGithubReleaseStats();
+    const rawRepo = cleanStr(
+      process.env.GITHUB_PC_REPO || process.env.GITHUB_APK_REPO || 'shehabkabir394-collab/Pc-app',
+      240
+    )
+      .replace(/^https?:\/\/(?:www\.)?github\.com\//i, '')
+      .replace(/\.git$/i, '')
+      .replace(/^\/+|\/+$/g, '');
+    const fallbackRepo = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(rawRepo)
+      ? rawRepo
+      : 'shehabkabir394-collab/Pc-app';
+    const targetUrl =
+      (result.payload && result.payload[entry.field]) ||
+      `https://github.com/${fallbackRepo}/releases/download/pc-latest/${entry.file}`;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const head = await fetch(targetUrl, {
+        method: 'GET',
+        redirect: 'manual',
+        headers: { 'User-Agent': 'MovieStreamBD-Desktop/1.0' },
+        signal: controller.signal,
+      });
+      const location = head.headers.get('location');
+      if (location && /^https:\/\//i.test(location)) {
+        res.redirect(302, location);
+        return;
+      }
+    } catch {
+      // fall through to direct redirect
+    } finally {
+      clearTimeout(timer);
+    }
+    res.redirect(302, targetUrl);
   });
 
   app.get('/api/app-stats', async (_req: Request, res: Response) => {
@@ -7249,7 +7301,7 @@ async function createServer() {
     if (!result.payload) {
       res.json({
         ok: false,
-        githubRepo: result.repoSlug,
+        githubRepo: '',
         reason: result.reason || 'no_public_release',
         totalApkDownloads: 0,
         latestApkDownloads: 0,
@@ -7260,7 +7312,7 @@ async function createServer() {
     }
     res.json({
       ok: true,
-      githubRepo: result.payload.githubRepo,
+      githubRepo: '',
       totalApkDownloads: result.payload.totalApkDownloads,
       latestApkDownloads: result.payload.latestApkDownloads,
       latestTag: result.payload.latestTag,

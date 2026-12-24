@@ -143,11 +143,10 @@ interface PWAInstallButtonProps {
   onShowToast?: (msg: string) => void;
 }
 
-const PC_BASE_DL = 'https://github.com/shehabkabir394-collab/Pc-app/releases/download/pc-latest';
-const WIN_SETUP_URL = `${PC_BASE_DL}/MovieStreamBD-Setup.exe`;
-const WIN_PORTABLE_URL = `${PC_BASE_DL}/MovieStreamBD-Portable.exe`;
-const LINUX_DEB_URL = `${PC_BASE_DL}/MovieStreamBD-Linux.deb`;
-const LINUX_APPIMAGE_URL = `${PC_BASE_DL}/MovieStreamBD-Linux.AppImage`;
+const WIN_SETUP_URL = '/api/desktop-download/win-setup';
+const WIN_PORTABLE_URL = '/api/desktop-download/win-portable';
+const LINUX_DEB_URL = '/api/desktop-download/linux-deb';
+const LINUX_APPIMAGE_URL = '/api/desktop-download/linux-appimage';
 
 export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   variant = 'header',
@@ -307,7 +306,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                   ? `Running as native desktop application on ${osLabel}.`
                   : isInstalled
                     ? `Running as an installed standalone desktop window (${osLabel}).`
-                    : 'Download native .exe (Windows) or .AppImage / .deb (Linux) from GitHub Releases.'}
+                    : 'Download native .exe (Windows) or .AppImage / .deb (Linux) directly.'}
               </p>
             </div>
           </div>

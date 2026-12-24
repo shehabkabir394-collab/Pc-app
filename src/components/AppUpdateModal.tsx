@@ -77,12 +77,10 @@ export function AppUpdateModal({
     });
   }, [bridge]);
 
-  const repoSlug = update.githubRepo || 'shehabkabir394-collab/Pc-app';
-  const baseDl = `https://github.com/${repoSlug}/releases/download/pc-latest`;
-  const winSetupUrl = update.windowsSetupUrl || update.apkUrl || `${baseDl}/MovieStreamBD-Setup.exe`;
-  const winPortableUrl = update.windowsPortableUrl || `${baseDl}/MovieStreamBD-Portable.exe`;
-  const linuxDebUrl = update.linuxDebUrl || `${baseDl}/MovieStreamBD-Linux.deb`;
-  const linuxAppImageUrl = update.linuxAppImageUrl || `${baseDl}/MovieStreamBD-Linux.AppImage`;
+  const winSetupUrl = update.windowsSetupUrl || update.apkUrl || '';
+  const winPortableUrl = update.windowsPortableUrl || '';
+  const linuxDebUrl = update.linuxDebUrl || '';
+  const linuxAppImageUrl = update.linuxAppImageUrl || '';
 
   const selectedDownloadUrl = isLinux
     ? linuxPkg === 'deb'
@@ -94,15 +92,19 @@ export function AppUpdateModal({
       ? 'MovieStreamBD-Linux.deb'
       : 'MovieStreamBD-Linux.AppImage'
     : 'MovieStreamBD-Setup.exe';
+  const selectedBrowserHref = isLinux
+    ? linuxPkg === 'deb'
+      ? '/api/desktop-download/linux-deb'
+      : '/api/desktop-download/linux-appimage'
+    : '/api/desktop-download/win-setup';
 
   const safeUrl = sanitizeMediaUrl(selectedDownloadUrl);
-  const safeReleasePage = sanitizeMediaUrl(
-    `https://github.com/${repoSlug}/releases/tag/${encodeURIComponent(update.latestTag || 'pc-latest')}`
-  );
-  if (!safeUrl) return null;
+  if (!safeUrl && !isElectron) {
+    // still allow server-routed browser download
+  }
 
   const cleanCurrent = currentVersion.replace(/^v/i, '');
-  const cleanLatest = (update.version || update.latestTag || 'latest').replace(/^v/i, '');
+  const cleanLatest = (update.version || update.latestTag || 'latest').replace(/^(?:pc-|desktop-)?v/i, '');
 
   const handleInAppUpdate = async () => {
     if (!bridge?.downloadAndInstallUpdate) return;
@@ -114,7 +116,7 @@ export function AppUpdateModal({
         receivedBytes: 0,
         totalBytes: 0,
         percent: 0,
-        error: res?.error || 'Download failed. Try downloading from GitHub.',
+        error: res?.error || 'Download failed. Please try again later.',
       });
     }
   };
@@ -277,7 +279,7 @@ export function AppUpdateModal({
             </button>
           ) : (
             <a
-              href={safeUrl}
+              href={selectedBrowserHref}
               target="_blank"
               rel="noopener noreferrer"
               className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-cv-accent-red-deep hover:bg-cv-accent-red text-white font-display text-xs font-bold transition-colors"
@@ -292,7 +294,7 @@ export function AppUpdateModal({
         <div className="flex items-center justify-between text-[11px] text-cv-text-dim pt-1 border-t border-cv-glass-border/60">
           {isWindows && winPortableUrl ? (
             <a
-              href={sanitizeMediaUrl(winPortableUrl)}
+              href="/api/desktop-download/win-portable"
               target="_blank"
               rel="noopener noreferrer"
               className="hover:text-white transition-colors"
@@ -302,17 +304,15 @@ export function AppUpdateModal({
           ) : (
             <span>Both Windows &amp; Linux updated together</span>
           )}
-          {safeReleasePage && (
-            <a
-              href={safeReleasePage}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hover:text-white transition-colors inline-flex items-center gap-1"
-            >
-              Release Notes
-              <ExternalLink className="w-3 h-3" />
-            </a>
-          )}
+          <a
+            href="/downloads"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hover:text-white transition-colors inline-flex items-center gap-1"
+          >
+            Downloads
+            <ExternalLink className="w-3 h-3" />
+          </a>
         </div>
       </div>
     </div>

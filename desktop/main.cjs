@@ -33,22 +33,38 @@ app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.commandLine.appendSwitch('disable-features', 'Translate,MediaRouter');
 
 if (isLinux) {
-  // Linux AppImage & Ubuntu 24.04+ AppArmor frequently block Chromium's user-namespace sandbox
-  // and Linux Mesa/Wayland/VM drivers frequently render blank/missing text with GPU rasterization/zero-copy.
+  // Force X11/XWayland + pure CPU compositing on Linux.
+  // Electron 35's native Wayland backend + disableHardwareAcceleration() or GPU rasterization/zero-copy
+  // causes blank/invisible-text windows and broken maximize/fullscreen on many Linux desktops.
+  app.commandLine.appendSwitch('ozone-platform', 'x11');
   app.commandLine.appendSwitch('disable-gpu-sandbox');
   app.commandLine.appendSwitch('disable-dev-shm-usage');
   if (process.env.MSBD_SANDBOX !== '1') {
     app.commandLine.appendSwitch('no-sandbox');
   }
-  if (!process.env.MSBD_ENABLE_GPU) {
+  if (process.env.MSBD_ENABLE_GPU !== '1') {
     app.disableHardwareAcceleration();
+    app.commandLine.appendSwitch('disable-gpu');
+    app.commandLine.appendSwitch('disable-gpu-compositing');
   }
-  app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
 } else {
   // Windows keeps full GPU acceleration
   app.commandLine.appendSwitch('enable-gpu-rasterization');
   app.commandLine.appendSwitch('enable-zero-copy');
 }
+
+function writeDebugLog(line) {
+  try {
+    const logPath = path.join(app.getPath('userData'), 'startup.log');
+    fs.mkdirSync(path.dirname(logPath), { recursive: true });
+    fs.appendFileSync(logPath, `[${new Date().toISOString()}] ${line}\n`, 'utf8');
+  } catch {
+    // ignore log write failures
+  }
+}
+
+const recentConsoleErrors = [];
+let serverStderrTail = '';
 
 const ALLOWED_UPDATE_HOSTS = new Set([
   'github.com',
@@ -127,7 +143,7 @@ function cancelActiveUpdateDownload() {
 function downloadFileWithRedirects(url, destPath, redirectsLeft = 6) {
   return new Promise((resolve, reject) => {
     if (!isAllowedUpdateUrl(url)) {
-      reject(new Error('Update URL is not from an allowed GitHub Release host.'));
+      reject(new Error('Invalid update download host.'));
       return;
     }
     if (redirectsLeft < 0) {
@@ -398,12 +414,18 @@ function startEmbeddedServer(port) {
   });
 
   child.stderr.on('data', (chunk) => {
-    stderrBuf = (stderrBuf + chunk.toString('utf8')).slice(-2000);
+    const text = chunk.toString('utf8');
+    stderrBuf = (stderrBuf + text).slice(-2000);
+    serverStderrTail = stderrBuf;
+    writeDebugLog(`SERVER STDERR: ${text.trim()}`);
   });
 
   child.on('exit', (code) => {
-    if (!isQuitting && code && code !== 0 && !mainWindow?.isVisible()) {
-      console.error('Embedded server exited early:', code, stderrBuf);
+    if (!isQuitting && code && code !== 0) {
+      writeDebugLog(`SERVER EXIT code=${code} stderr=${stderrBuf.slice(-500)}`);
+      if (!mainWindow?.isVisible()) {
+        console.error('Embedded server exited early:', code, stderrBuf);
+      }
     }
   });
 
@@ -573,7 +595,11 @@ function buildAppMenu() {
         { role: 'zoomIn' },
         { role: 'zoomOut' },
         { type: 'separator' },
-        ...(app.isPackaged ? [] : [{ role: 'toggleDevTools' }]),
+        {
+          label: 'Toggle Developer Tools',
+          accelerator: 'CmdOrCtrl+Shift+I',
+          click: () => mainWindow?.webContents?.toggleDevTools(),
+        },
       ],
     },
   ];
@@ -644,6 +670,17 @@ function createMainWindow(port) {
     if (input.type === 'keyDown' && input.key === 'F11') {
       event.preventDefault();
       win.setFullScreen(!win.isFullScreen());
+    } else if (input.type === 'keyDown' && input.key === 'F12') {
+      event.preventDefault();
+      win.webContents.toggleDevTools();
+    } else if (
+      input.type === 'keyDown' &&
+      input.control &&
+      input.shift &&
+      String(input.key || '').toLowerCase() === 'i'
+    ) {
+      event.preventDefault();
+      win.webContents.toggleDevTools();
     } else if (input.type === 'keyDown' && input.key === 'F5') {
       event.preventDefault();
       win.reload();
@@ -653,6 +690,15 @@ function createMainWindow(port) {
       win.isFullScreen()
     ) {
       win.setFullScreen(false);
+    }
+  });
+
+  win.webContents.on('console-message', (_event, level, message, line, sourceId) => {
+    if (level >= 2) {
+      const entry = `[console:${level}] ${message} (${sourceId}:${line})`;
+      recentConsoleErrors.push(entry);
+      if (recentConsoleErrors.length > 20) recentConsoleErrors.shift();
+      writeDebugLog(entry);
     }
   });
 
@@ -667,6 +713,11 @@ function createMainWindow(port) {
     win.show();
     if (isLinux) {
       win.maximize();
+      setTimeout(() => {
+        if (!win.isDestroyed() && !win.isMaximized() && !win.isFullScreen()) {
+          win.maximize();
+        }
+      }, 250);
     }
     win.focus();
   };
@@ -676,6 +727,44 @@ function createMainWindow(port) {
   win.once('ready-to-show', () => {
     clearTimeout(revealFallbackTimer);
     revealMainWindow();
+  });
+
+  win.webContents.on('did-finish-load', () => {
+    setTimeout(() => {
+      if (win.isDestroyed() || isQuitting) return;
+      win.webContents
+        .executeJavaScript(
+          '(() => { const r = document.getElementById("root"); return { count: r ? r.childElementCount : -1, textLen: r ? (r.innerText || "").trim().length : 0, href: location.href }; })()'
+        )
+        .then((info) => {
+          writeDebugLog(`DOM CHECK: ${JSON.stringify(info)}`);
+          if (!info || info.count <= 0) {
+            revealMainWindow();
+            const details = [
+              `URL: ${info?.href || 'unknown'}`,
+              recentConsoleErrors.length
+                ? `Console:\n${recentConsoleErrors.slice(-5).join('\n')}`
+                : 'No console errors captured.',
+              serverStderrTail ? `Server:\n${serverStderrTail.slice(-400)}` : '',
+            ]
+              .filter(Boolean)
+              .join('\n\n');
+            dialog.showMessageBox(win, {
+              type: 'warning',
+              title: 'MovieStream BD — Blank Screen Detected',
+              message: 'The app interface did not render any content.',
+              detail: `${details}\n\nLog file: ${path.join(app.getPath('userData'), 'startup.log')}`,
+              buttons: ['Reload', 'Open DevTools', 'Close'],
+            }).then((res) => {
+              if (res.response === 0 && !win.isDestroyed()) win.reload();
+              if (res.response === 1 && !win.isDestroyed()) win.webContents.openDevTools();
+            }).catch(() => {});
+          }
+        })
+        .catch((err) => {
+          writeDebugLog(`DOM CHECK ERROR: ${err instanceof Error ? err.message : String(err)}`);
+        });
+    }, 2500);
   });
 
   let loadRetries = 0;

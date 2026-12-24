@@ -333,17 +333,17 @@ function OwnerAnalyticsPanelInner({ onShowToast }: OwnerAnalyticsPanelProps) {
                   : (githubStats?.totalApkDownloads ?? 0) + (stats?.inAppDownloadClicksCount ?? 0)}
               </p>
               <p className="text-[10px] text-amber-300/90 tabular-nums">
-                GitHub {githubStats?.totalApkDownloads ?? 0} · In-app {stats?.inAppDownloadClicksCount ?? 0}
+                Releases {githubStats?.totalApkDownloads ?? 0} · In-app {stats?.inAppDownloadClicksCount ?? 0}
               </p>
             </div>
           </div>
 
-          {/* GitHub APK Release Breakdown */}
+          {/* Release Breakdown */}
           {githubStats && githubStats.releaseBreakdown.length > 0 && (
             <div className="p-3.5 rounded-xl bg-black/25 border border-cv-glass-border space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-xs font-bold text-white">
-                  GitHub Releases ({githubStats.githubRepo})
+                  Desktop Release Downloads
                 </p>
                 <span className="font-mono text-[10px] text-cv-text-muted">
                   Latest: {githubStats.latestTag} ({githubStats.latestApkDownloads} DL)
