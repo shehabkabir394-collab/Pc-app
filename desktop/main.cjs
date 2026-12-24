@@ -24,6 +24,31 @@ let isQuitting = false;
 let activeUpdateReq = null;
 let activeUpdateFileStream = null;
 let activeUpdatePath = '';
+let rendererCrashRetries = 0;
+
+const isLinux = process.platform === 'linux';
+
+// Must be called BEFORE app.whenReady() so Chromium honors all rendering flags.
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+app.commandLine.appendSwitch('disable-features', 'Translate,MediaRouter');
+
+if (isLinux) {
+  // Linux AppImage & Ubuntu 24.04+ AppArmor frequently block Chromium's user-namespace sandbox
+  // and Linux Mesa/Wayland/VM drivers frequently render blank/missing text with GPU rasterization/zero-copy.
+  app.commandLine.appendSwitch('disable-gpu-sandbox');
+  app.commandLine.appendSwitch('disable-dev-shm-usage');
+  if (process.env.MSBD_SANDBOX !== '1') {
+    app.commandLine.appendSwitch('no-sandbox');
+  }
+  if (!process.env.MSBD_ENABLE_GPU) {
+    app.disableHardwareAcceleration();
+  }
+  app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
+} else {
+  // Windows keeps full GPU acceleration
+  app.commandLine.appendSwitch('enable-gpu-rasterization');
+  app.commandLine.appendSwitch('enable-zero-copy');
+}
 
 const ALLOWED_UPDATE_HOSTS = new Set([
   'github.com',
@@ -411,7 +436,7 @@ function createSplashWindow() {
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: true,
+      sandbox: !isLinux,
     },
   });
 
@@ -425,7 +450,7 @@ function createSplashWindow() {
     height: 100%;
     background: radial-gradient(ellipse 80% 60% at 50% 20%, rgba(239,68,68,0.18), transparent 70%), #050711;
     color: #f3f5f8;
-    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    font-family: "Segoe UI", "Ubuntu", "Noto Sans", "DejaVu Sans", "Liberation Sans", system-ui, -apple-system, sans-serif;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -563,6 +588,9 @@ function createMainWindow(port) {
     minWidth: 900,
     minHeight: 600,
     show: false,
+    resizable: true,
+    maximizable: true,
+    fullscreenable: true,
     autoHideMenuBar: true,
     backgroundColor: '#050711',
     title: 'MovieStream BD',
@@ -571,7 +599,7 @@ function createMainWindow(port) {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: true,
+      sandbox: !isLinux,
       spellcheck: false,
     },
   });
@@ -628,13 +656,67 @@ function createMainWindow(port) {
     }
   });
 
-  win.once('ready-to-show', () => {
+  let hasShown = false;
+  const revealMainWindow = () => {
+    if (hasShown || win.isDestroyed()) return;
+    hasShown = true;
     if (splashWindow && !splashWindow.isDestroyed()) {
       splashWindow.close();
       splashWindow = null;
     }
     win.show();
+    if (isLinux) {
+      win.maximize();
+    }
     win.focus();
+  };
+
+  const revealFallbackTimer = setTimeout(revealMainWindow, 6000);
+
+  win.once('ready-to-show', () => {
+    clearTimeout(revealFallbackTimer);
+    revealMainWindow();
+  });
+
+  let loadRetries = 0;
+  win.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    if (!isMainFrame || isQuitting) return;
+    // Ignore aborted navigations (-3)
+    if (errorCode === -3) return;
+    console.error('Main window failed to load:', errorCode, errorDescription, validatedURL);
+    if (loadRetries < 3 && !win.isDestroyed()) {
+      loadRetries += 1;
+      setTimeout(() => {
+        if (!win.isDestroyed() && !isQuitting) {
+          win.loadURL(`http://127.0.0.1:${port}/`);
+        }
+      }, 600 * loadRetries);
+    } else {
+      revealMainWindow();
+      dialog.showErrorBox(
+        'MovieStream BD failed to load',
+        `Could not load the local app interface (${errorDescription || errorCode}).`
+      );
+    }
+  });
+
+  win.webContents.on('render-process-gone', (_event, details) => {
+    if (isQuitting || win.isDestroyed()) return;
+    console.error('Renderer process exited:', details?.reason, details?.exitCode);
+    if (rendererCrashRetries < 2) {
+      rendererCrashRetries += 1;
+      setTimeout(() => {
+        if (!win.isDestroyed() && !isQuitting) {
+          win.loadURL(`http://127.0.0.1:${port}/`);
+        }
+      }, 500);
+    } else {
+      revealMainWindow();
+      dialog.showErrorBox(
+        'MovieStream BD renderer stopped',
+        `The app window crashed (${details?.reason || 'unknown'}). Please restart the app.`
+      );
+    }
   });
 
   win.on('focus', () => {
@@ -644,6 +726,7 @@ function createMainWindow(port) {
   });
 
   win.on('closed', () => {
+    clearTimeout(revealFallbackTimer);
     mainWindow = null;
   });
 
@@ -658,15 +741,15 @@ app.on('second-instance', () => {
   }
 });
 
+app.on('child-process-gone', (_event, details) => {
+  if (!isQuitting) {
+    console.error('Child process exited:', details?.type, details?.reason, details?.exitCode);
+  }
+});
+
 app.whenReady().then(async () => {
   buildAppMenu();
   createSplashWindow();
-
-  // Smooth rendering & fast playback flags for Windows & Linux
-  app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
-  app.commandLine.appendSwitch('enable-gpu-rasterization');
-  app.commandLine.appendSwitch('enable-zero-copy');
-  app.commandLine.appendSwitch('disable-features', 'Translate,MediaRouter');
 
   registerUpdateIpc();
 
