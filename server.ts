@@ -819,6 +819,8 @@ function buildMovieBoxHeaders(opts?: {
     'X-Vip-Restrict': '0',
     'X-No-High-Risk-Restrict': '1',
     'X-Request-Lang': lang,
+    'x-fetc-url': 'h5sec\u00a0',
+    'x-fetch-thief': 'everyday\u00a0',
   };
   if (opts?.useBearer !== false && mbBearerToken) {
     headers.Authorization = `Bearer ${mbBearerToken}`;
@@ -1784,6 +1786,22 @@ async function fetchMovieBoxDetailPayload(
 
 let mbPlayV1BlockedUntil = 0;
 
+function isMovieBoxDeprecationClip(st: any): boolean {
+  const u = String(st?.url || '').trim();
+  if (!u) return false;
+  if (/80da52722ee7de7a4303290af6783424/i.test(u)) return true;
+  if (
+    /macdn\.aoneroom\.com\/other\//i.test(u) &&
+    Number(st?.size || 0) <= 2_000_000 &&
+    Number(st?.duration || 0) > 0 &&
+    Number(st?.duration || 0) <= 30 &&
+    (!st?.resolution || Number(st?.resolution) === 0)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 async function fetchMovieBoxStreamsAndCaptions(
   subjectId: string,
   detailPath: string,
@@ -1854,7 +1872,7 @@ async function fetchMovieBoxStreamsAndCaptions(
   const extractPlayable = (d: any) =>
     (Array.isArray(d?.downloads) ? d.downloads : []).filter((st: any) => {
       const u = String(st?.url || '').trim();
-      return /^https?:\/\//i.test(u);
+      return /^https?:\/\//i.test(u) && !isMovieBoxDeprecationClip(st);
     });
 
   let sawVipLockedEntry =
@@ -1900,8 +1918,8 @@ async function fetchMovieBoxStreamsAndCaptions(
     } else if ((!playData?.streams || playData.streams.length === 0) && se === 1 && ep === 1) {
       playData = await tryPlay(0, 0);
     }
-    rawStreams = (Array.isArray(playData?.streams) ? playData.streams : []).filter((st: any) =>
-      /^https?:\/\//i.test(String(st?.url || '').trim())
+    rawStreams = (Array.isArray(playData?.streams) ? playData.streams : []).filter(
+      (st: any) => /^https?:\/\//i.test(String(st?.url || '').trim()) && !isMovieBoxDeprecationClip(st)
     );
   }
 

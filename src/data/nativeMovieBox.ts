@@ -278,6 +278,8 @@ async function mbNativeCall(
           'X-Vip-Restrict': '0',
           'X-No-High-Risk-Restrict': '1',
           'X-Request-Lang': opts?.lang || 'en',
+          'x-fetc-url': 'h5sec\u00a0',
+          'x-fetch-thief': 'everyday\u00a0',
         };
         if (!isHomeEndpoint && cachedBearerToken) {
           headers.Authorization = `Bearer ${cachedBearerToken}`;
@@ -664,10 +666,27 @@ export async function handleNativeMovieApiFallback(
         { referer }
       );
 
+    const isDeprecationClip = (st: any): boolean => {
+      const u = String(st?.url || '').trim();
+      if (!u) return false;
+      if (/80da52722ee7de7a4303290af6783424/i.test(u)) return true;
+      if (
+        /macdn\.aoneroom\.com\/other\//i.test(u) &&
+        Number(st?.size || 0) <= 2_000_000 &&
+        Number(st?.duration || 0) > 0 &&
+        Number(st?.duration || 0) <= 30 &&
+        (!st?.resolution || Number(st?.resolution) === 0)
+      ) {
+        return true;
+      }
+      return false;
+    };
+
     const extractPlayable = (d: any) =>
-      (Array.isArray(d?.downloads) ? d.downloads : []).filter((st: any) =>
-        /^https?:\/\//i.test(String(st?.url || '').trim())
-      );
+      (Array.isArray(d?.downloads) ? d.downloads : []).filter((st: any) => {
+        const u = String(st?.url || '').trim();
+        return /^https?:\/\//i.test(u) && !isDeprecationClip(st);
+      });
 
     let dlData = await tryDownload(se, se === 0 ? 0 : ep);
     let rawStreams = extractPlayable(dlData);
@@ -696,8 +715,8 @@ export async function handleNativeMovieApiFallback(
       } else if ((!playData?.streams || playData.streams.length === 0) && se === 1 && ep === 1) {
         playData = await tryPlay(0, 0);
       }
-      rawStreams = (Array.isArray(playData?.streams) ? playData.streams : []).filter((st: any) =>
-        /^https?:\/\//i.test(String(st?.url || '').trim())
+      rawStreams = (Array.isArray(playData?.streams) ? playData.streams : []).filter(
+        (st: any) => /^https?:\/\//i.test(String(st?.url || '').trim()) && !isDeprecationClip(st)
       );
     }
 
