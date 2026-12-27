@@ -606,38 +606,42 @@ export function parseMovieDetail(html: string, itemPath: string, origin: string)
     const quality = parts[0] || 'HD';
     const size = parts[1] || '';
 
-    // Check if an unowned button is a Complete Series / Full Season / Combined / ZIP pack
-    let isPackButton = Boolean(owner?.isBatch);
-    let packLabel = owner?.episodeLabel || '';
-    if (!owner) {
-      const beforeChunk = html
-        .slice(Math.max(0, btnIdx - 3500), btnIdx)
-        .replace(/<script[\s\S]*?<\/script>/gi, '');
-      const headings = [...beforeChunk.matchAll(/<h[2-4][^>]*>([\s\S]*?)<\/h[2-4]>/gi)];
-      const nearestHeading = headings
-        .slice(-2)
-        .map((h) => decodeHtmlEntities(h[1]).trim())
-        .filter(Boolean)
-        .join(' ');
-      const combinedText = `${cleanLabel} ${nearestHeading}`;
-      if (
-        /\b(?:complete\s*series|complete\s*season|full\s*season|season\s*pack|zip\s*file|zip\s*pack|combined|all\s*episodes?|batch|zip)\b/i.test(
-          combinedText
-        )
-      ) {
-        isPackButton = true;
-        packLabel = /complete\s*series/i.test(nearestHeading)
-          ? 'Complete Series ZIP'
-          : /combined/i.test(cleanLabel)
-            ? 'Combined Pack'
-            : /full\s*season|complete\s*season/i.test(nearestHeading)
-              ? 'Full Season ZIP'
-              : 'Season Pack / ZIP';
-      }
-    }
+    const PACK_RE =
+      /\b(?:complete\s*series|complete\s*season|full\s*season|season\s*pack|zip\s*file|zip\s*pack|combined|all\s*episodes?|batch|zip)\b/i;
+    const SINGLE_EP_RE = /\b(?:episode|ep|e)\s*0*\d{1,4}\b/i;
 
+    // Look only at the tight window immediately before this button (never across prior </a> or far-away episode cards)
+    const ownerBoundary = owner ? owner.index : 0;
+    const rawBefore = html.slice(Math.max(ownerBoundary, btnIdx - 800), btnIdx);
+    const afterLastAnchor = rawBefore.split(/<\/a>/i).pop() || '';
+    const immediateChunk = afterLastAnchor.replace(/<script[\s\S]*?<\/script>/gi, '');
+    const immediateHeadings = [...immediateChunk.matchAll(/<h[2-4][^>]*>([\s\S]*?)<\/h[2-4]>/gi)];
+    const immediateHeading =
+      immediateHeadings.length > 0
+        ? decodeHtmlEntities(immediateHeadings[immediateHeadings.length - 1][1]).trim()
+        : '';
+
+    const labelSaysPack = PACK_RE.test(cleanLabel);
+    const labelSaysSingleEp =
+      SINGLE_EP_RE.test(cleanLabel) && !/\b(?:zip|batch|pack|combined|episodes?\s*\d+\s*[-–to]+\s*\d+)\b/i.test(cleanLabel);
+    const headingSaysPack = !labelSaysSingleEp && immediateHeading !== '' && PACK_RE.test(immediateHeading);
+
+    const isPackButton = labelSaysPack || headingSaysPack || Boolean(owner?.isBatch && !labelSaysSingleEp);
+    const packLabel = isPackButton
+      ? /complete\s*series/i.test(`${cleanLabel} ${immediateHeading}`)
+        ? 'Complete Series ZIP'
+        : /combined/i.test(`${cleanLabel} ${immediateHeading}`)
+          ? 'Combined Pack'
+          : /full\s*season|complete\s*season/i.test(`${cleanLabel} ${immediateHeading}`)
+            ? 'Full Season ZIP'
+            : owner?.isBatch && owner.episodeLabel
+              ? owner.episodeLabel
+              : 'Season Pack / ZIP'
+      : '';
+
+    const effectiveOwner = isPackButton ? null : owner;
     const normalizedHref = fullUrl.replace(/\/+$/, '');
-    const sigKey = `${owner?.season ?? ''}|${owner?.episode ?? ''}|${isPackButton ? 'b' : 's'}|${quality.toLowerCase()}|${size.toLowerCase()}`;
+    const sigKey = `${effectiveOwner?.season ?? ''}|${effectiveOwner?.episode ?? ''}|${isPackButton ? 'b' : 's'}|${quality.toLowerCase()}|${size.toLowerCase()}`;
     if (seenDlUrls.has(normalizedHref) || (size && seenDlKeys.has(sigKey))) {
       continue;
     }
@@ -649,19 +653,19 @@ export function parseMovieDetail(html: string, itemPath: string, origin: string)
       url: `/api/mlbd/go?t=${encodeURIComponent(tok)}`,
       quality,
       size,
-      ...(owner
+      ...(isPackButton
         ? {
-            episode: owner.episode,
-            season: owner.season,
-            episodeLabel: owner.episodeLabel || undefined,
-            isBatch: owner.isBatch || undefined,
+            episode: null,
+            season: null,
+            episodeLabel: packLabel || 'Complete Pack / ZIP',
+            isBatch: true,
           }
-        : isPackButton
+        : effectiveOwner
           ? {
-              episode: null,
-              season: null,
-              episodeLabel: packLabel || 'Complete Pack / ZIP',
-              isBatch: true,
+              episode: effectiveOwner.episode,
+              season: effectiveOwner.season,
+              episodeLabel: effectiveOwner.episodeLabel || undefined,
+              isBatch: undefined,
             }
           : {}),
     });
@@ -1070,7 +1074,12 @@ export function createMovieLinkBdRouter(): Router {
   };
   router.get(['/api/mlbd-hls', '/api/mlbd-hls.m3u8'], handleMlbdHls);
 
-  function sanitizeBrandedFilename(raw: string, upstreamContentType = '', upstreamCd = ''): string {
+  function sanitizeBrandedFilename(
+    raw: string,
+    upstreamContentType = '',
+    upstreamCd = '',
+    sourceUrl = ''
+  ): string {
     const extRe = /\.(mp4|mkv|webm|mov|avi|m4v|zip|rar|7z|tar|gz)$/i;
     const extFromUpstream = (() => {
       const cdMatch = upstreamCd.match(/filename\*?=[^;]*\.([a-z0-9]{2,5})["']?(?:;|$)/i);
@@ -1084,6 +1093,15 @@ export function createMovieLinkBdRouter(): Router {
       if (ct.includes('matroska') || ct.includes('mkv')) return '.mkv';
       if (ct.includes('webm')) return '.webm';
       if (ct.includes('quicktime')) return '.mov';
+      if (sourceUrl) {
+        try {
+          const urlMatch = new URL(sourceUrl).pathname.match(extRe);
+          if (urlMatch) return urlMatch[0].toLowerCase();
+        } catch {
+          const rawMatch = sourceUrl.match(/\.(mp4|mkv|webm|mov|avi|m4v|zip|rar|7z|tar|gz)(?:$|\?)/i);
+          if (rawMatch) return `.${rawMatch[1].toLowerCase()}`;
+        }
+      }
       return '.mp4';
     })();
 
@@ -1117,11 +1135,26 @@ export function createMovieLinkBdRouter(): Router {
     // Preserve real container/archive extension when upstream serves ZIP/RAR/7Z/MKV/WebM/MOV
     const explicitMatch = cleaned.match(extRe);
     const chosenExt =
-      explicitMatch && explicitMatch[1].toLowerCase() !== 'mp4'
-        ? explicitMatch[0].toLowerCase()
-        : extFromUpstream;
+      extFromUpstream !== '.mp4'
+        ? extFromUpstream
+        : explicitMatch
+          ? explicitMatch[0].toLowerCase()
+          : '.mp4';
 
     return `${branded}${chosenExt}`;
+  }
+
+  function isArchiveOrMediaContentType(ct: string): boolean {
+    const low = ct.toLowerCase();
+    return (
+      low.startsWith('video/') ||
+      low.includes('octet-stream') ||
+      low.includes('application/zip') ||
+      low.includes('x-zip') ||
+      low.includes('x-rar') ||
+      low.includes('vnd.rar') ||
+      low.includes('7z-compressed')
+    );
   }
 
   function isLikelyDirectVideoUrl(rawUrl: string): boolean {
@@ -1132,7 +1165,7 @@ export function createMovieLinkBdRouter(): Router {
       if (/^fsl-cdn\./.test(host) && host.endsWith('.workers.dev')) return true;
       if (host.endsWith('.workers.dev') && p.startsWith('/d/')) return true;
       if (/^fsl\.movielink\.tv$/.test(host)) return true;
-      if (/\.(mp4|mkv|webm|mov|m4v)(?:$|\?)/i.test(rawUrl)) return true;
+      if (/\.(mp4|mkv|webm|mov|m4v|zip|rar|7z|tar|gz)(?:$|\?)/i.test(rawUrl)) return true;
       return false;
     } catch {
       return false;
@@ -1253,7 +1286,7 @@ export function createMovieLinkBdRouter(): Router {
 
       const finalPageUrl = pageRes.url || current;
       const ct = (pageRes.headers.get('content-type') || '').toLowerCase();
-      if (pageRes.ok && (ct.startsWith('video/') || ct.includes('octet-stream'))) {
+      if (pageRes.ok && isArchiveOrMediaContentType(ct)) {
         if (isSafePublicUrl(finalPageUrl)) {
           return cacheResolvedDownload(key, finalPageUrl);
         }
@@ -1310,7 +1343,7 @@ export function createMovieLinkBdRouter(): Router {
           });
           const hopUrl = hopRes.url || cand.url;
           const hopCt = (hopRes.headers.get('content-type') || '').toLowerCase();
-          if (hopRes.ok && (hopCt.startsWith('video/') || hopCt.includes('octet-stream'))) {
+          if (hopRes.ok && isArchiveOrMediaContentType(hopCt)) {
             if (isSafePublicUrl(hopUrl)) return cacheResolvedDownload(key, hopUrl);
           }
           if (!hopRes.ok) continue;
@@ -1339,6 +1372,7 @@ export function createMovieLinkBdRouter(): Router {
       req.setTimeout(0);
       res.setTimeout(0);
       res.socket?.setKeepAlive?.(true, 30_000);
+      res.socket?.setNoDelay?.(true);
     }
 
     const baseHeaders: Record<string, string> = {
@@ -1376,13 +1410,34 @@ export function createMovieLinkBdRouter(): Router {
       }
       const upstreamCt = (upstream.headers.get('content-type') || '').toLowerCase();
       const upstreamCd = upstream.headers.get('content-disposition') || '';
+      const safeFilename = sanitizeBrandedFilename(
+        rawFilename,
+        upstreamCt,
+        upstreamCd,
+        upstream.url || targetUrl
+      );
+      const extLow = path.extname(safeFilename).toLowerCase();
+      const inferredMime =
+        extLow === '.zip'
+          ? 'application/zip'
+          : extLow === '.rar'
+            ? 'application/vnd.rar'
+            : extLow === '.7z'
+              ? 'application/x-7z-compressed'
+              : extLow === '.mkv'
+                ? 'video/x-matroska'
+                : extLow === '.webm'
+                  ? 'video/webm'
+                  : extLow === '.mov'
+                    ? 'video/quicktime'
+                    : extLow === '.avi'
+                      ? 'video/x-msvideo'
+                      : 'video/mp4';
       const responseCt =
         isDownload && (!upstreamCt || upstreamCt.startsWith('image/') || upstreamCt === 'application/octet-stream')
-          ? 'video/mp4'
-          : upstream.headers.get('content-type') || 'video/mp4';
-
-      const safeFilename = sanitizeBrandedFilename(rawFilename, upstreamCt, upstreamCd);
-      const asciiFilename = safeFilename.replace(/[^\x20-\x7E]/g, '_') || 'MovieStreamBD-Video.mp4';
+          ? inferredMime
+          : upstream.headers.get('content-type') || inferredMime;
+      const asciiFilename = safeFilename.replace(/[^\x20-\x7E]/g, '_') || `MovieStreamBD-Video${extLow || '.mp4'}`;
 
       res.status(upstream.status);
       res.setHeader('Access-Control-Allow-Origin', '*');
@@ -1455,6 +1510,18 @@ export function createMovieLinkBdRouter(): Router {
 
         const reader = body.getReader();
         let streamError: unknown = null;
+        let lastChunkAt = Date.now();
+        const stallInterval = setInterval(() => {
+          if (clientClosed || res.destroyed || res.writableEnded) {
+            clearInterval(stallInterval);
+            return;
+          }
+          if (Date.now() - lastChunkAt > stallTimeoutMs) {
+            clearInterval(stallInterval);
+            streamError = new Error('MLBD stream stalled');
+            void reader.cancel().catch(() => {});
+          }
+        }, 4000);
 
         try {
           while (true) {
@@ -1462,21 +1529,12 @@ export function createMovieLinkBdRouter(): Router {
               void reader.cancel().catch(() => {});
               return;
             }
-            let stallTimer: ReturnType<typeof setTimeout> | null = null;
-            const readRes = await Promise.race([
-              reader.read(),
-              new Promise<never>((_resolve, reject) => {
-                stallTimer = setTimeout(() => {
-                  void reader.cancel().catch(() => {});
-                  reject(new Error('MLBD stream stalled'));
-                }, stallTimeoutMs);
-              }),
-            ]).finally(() => {
-              if (stallTimer) clearTimeout(stallTimer);
-            });
+            const readRes = await reader.read();
+            lastChunkAt = Date.now();
             if (readRes.done) break;
             if (readRes.value && readRes.value.byteLength > 0 && !res.destroyed && !res.writableEnded) {
-              let chunk = Buffer.from(readRes.value);
+              const v = readRes.value;
+              let chunk = Buffer.from(v.buffer, v.byteOffset, v.byteLength);
               if (expectedBytes > 0 && sentBytes + chunk.byteLength > expectedBytes) {
                 const allowed = expectedBytes - sentBytes;
                 if (allowed <= 0) break;
@@ -1506,6 +1564,8 @@ export function createMovieLinkBdRouter(): Router {
         } catch (err) {
           streamError = err;
           void reader.cancel().catch(() => {});
+        } finally {
+          clearInterval(stallInterval);
         }
 
         if (clientClosed || res.destroyed || res.writableEnded) return;
@@ -1871,7 +1931,7 @@ export function createMovieLinkBdRouter(): Router {
             });
             const hopUrl = hopRes.url || cand.url;
             const hopCt = (hopRes.headers.get('content-type') || '').toLowerCase();
-            if (hopRes.ok && (hopCt.startsWith('video/') || hopCt.includes('octet-stream'))) {
+            if (hopRes.ok && isArchiveOrMediaContentType(hopCt)) {
               return { cand, directUrl: hopUrl };
             }
             if (!hopRes.ok) return null;
@@ -1938,5 +1998,272 @@ export function createMovieLinkBdRouter(): Router {
   router.get('/api/mlbd/go', handleMlbdDownloadGo);
   router.head('/api/mlbd/go', handleMlbdDownloadGo);
 
+  activeMlbdTokenResolver = async (token: string): Promise<string | null> => {
+    const target = decodeSignedToken(token);
+    if (!target) return null;
+    if (isLikelyDirectVideoUrl(target) && !isMlbdHostUrl(target)) {
+      return target;
+    }
+    const resolved = await resolveMlbdDirectDownload(target);
+    if (resolved && !isMlbdHostUrl(resolved)) {
+      return resolved;
+    }
+    return null;
+  };
+
   return router;
 }
+
+let activeMlbdTokenResolver: ((token: string) => Promise<string | null>) | null = null;
+
+export async function resolveMlbdTokenUrl(token: string): Promise<string | null> {
+  if (!activeMlbdTokenResolver) return null;
+  return activeMlbdTokenResolver(token);
+}
+
+export interface MlbdHdFallbackResult {
+  sources: Array<{
+    id: string;
+    url: string;
+    proxyUrl: string;
+    downloadUrl: string;
+    quality: string;
+    provider: string;
+    type: string;
+    format: string;
+    audioLanguage?: string;
+    sizeBytes: number;
+    serverOk: boolean;
+    autoFast: boolean;
+    serverLatencyMs: number;
+    directAttachment: boolean;
+    skipProbe: boolean;
+  }>;
+  downloads: Array<{
+    id: string;
+    url: string;
+    downloadUrl: string;
+    quality: string;
+    sizeText: string;
+    provider: string;
+    type: string;
+    format: string;
+    label: string;
+    serverOk: boolean;
+  }>;
+  maxQuality: number;
+  matchedTitle: string;
+}
+
+const mlbdHdFallbackCache = new Map<string, { data: MlbdHdFallbackResult | null; expiresAt: number }>();
+
+function cleanHdMatchTitle(raw: string): string {
+  return decodeHtmlEntities(String(raw || ''))
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\((?:19\d{2}|20\d{2})\)/g, ' ')
+    .replace(/\b(?:s|season)\s*0*\d+(?:\s*(?:[-–]\s*s?0*\d+|ep|episode)\s*0*\d+)?\b/gi, ' ')
+    .replace(/\b(?:ep(?:isode)?\s*0*\d+(?:\s*[-–]\s*0*\d+)?)\b/gi, ' ')
+    .replace(
+      /\b(?:completed?|ongoing|added|hindi\s*dubbed?|org\s*hindi|bangla\s*dubbed?|dual\s*audio|multi\s*audio|uncut|unrated|extended|full\s*hd|hdrip|web-?dl|webrip|bluray|brrip|hdtc|camrip|hdcam|4k|uhd|2160p|1080p|720p|480p|360p|x264|x265|hevc|18\+)\b/gi,
+      ' '
+    )
+    .replace(/[^a-z0-9\s]/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function parseCardSeason(raw: string): number | null {
+  const m = String(raw || '').match(/\b(?:s|season)\s*0*(\d{1,2})\b/i);
+  return m ? Number(m[1]) : null;
+}
+
+function parseCardYear(raw: string): number | null {
+  const m = String(raw || '').match(/\b(19\d{2}|20\d{2})\b/);
+  return m ? Number(m[1]) : null;
+}
+
+function parseQualityNum(raw: string): number {
+  const s = String(raw || '').toLowerCase();
+  if (/\b4k\b|2160/.test(s)) return 2160;
+  if (/1440|2k/.test(s)) return 1440;
+  const m = s.match(/(\d{3,4})/);
+  return m ? Number(m[1]) : 0;
+}
+
+export async function fetchMlbdHdFallback(args: {
+  title: string;
+  se: number;
+  ep: number;
+  year?: string | number;
+  isSeries?: boolean;
+}): Promise<MlbdHdFallbackResult | null> {
+  const rawTitle = String(args.title || '').trim();
+  const cleanQuery = cleanHdMatchTitle(rawTitle);
+  if (cleanQuery.length < 2) return null;
+
+  const targetYear = (() => {
+    const y = Number(args.year || 0);
+    if (y >= 1900 && y <= 2100) return y;
+    return parseCardYear(rawTitle);
+  })();
+  const isSeries = Boolean(args.isSeries || args.se > 0);
+  const targetSe = isSeries ? Math.max(1, args.se || 1) : 0;
+  const targetEp = isSeries ? Math.max(1, args.ep || 1) : 0;
+
+  const cacheKey = `${cleanQuery}::${targetYear || 0}::${targetSe}::${targetEp}`;
+  const cached = mlbdHdFallbackCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.data;
+  }
+
+  const storeCache = (val: MlbdHdFallbackResult | null) => {
+    if (mlbdHdFallbackCache.size >= 400) {
+      const oldest = mlbdHdFallbackCache.keys().next().value;
+      if (oldest) mlbdHdFallbackCache.delete(oldest);
+    }
+    mlbdHdFallbackCache.set(cacheKey, {
+      data: val,
+      expiresAt: Date.now() + (val ? 10 * 60_000 : 4 * 60_000),
+    });
+    return val;
+  };
+
+  try {
+    const searchRes = await fetchFromMirrors(`/search?q=${encodeURIComponent(cleanQuery)}`);
+    const parsedCards = parseMovieCards(searchRes.html);
+    if (!parsedCards.items.length) return storeCache(null);
+
+    const ranked = parsedCards.items
+      .map((card) => {
+        const cardPath = String(card.path || '').trim();
+        if (!cardPath) return null;
+        const cardTitle = String(card.title || '').trim();
+        const cardClean = cleanHdMatchTitle(cardTitle);
+        if (cardClean !== cleanQuery) return null;
+
+        const cardYear = parseCardYear(cardTitle);
+        if (targetYear && cardYear && Math.abs(cardYear - targetYear) > 1) return null;
+
+        const cardIsSeries = /^\/(?:series|drama|web-series)\//i.test(cardPath) || parseCardSeason(cardTitle) !== null;
+        if (isSeries && !cardIsSeries) return null;
+        if (!isSeries && cardIsSeries) return null;
+
+        const cardSe = parseCardSeason(cardTitle);
+        if (isSeries && cardSe !== null && cardSe !== targetSe) return null;
+
+        let score = 100;
+        if (targetYear && cardYear === targetYear) score += 25;
+        if (isSeries && cardSe === targetSe) score += 30;
+        if (/org\s*hindi|dual\s*audio/i.test(cardTitle)) score += 6;
+        if (/\b(hdtc|camrip|hdcam|ts)\b/i.test(cardTitle)) score -= 25;
+        return { card, score };
+      })
+      .filter((x): x is { card: MlbdCardItem; score: number } => Boolean(x))
+      .sort((a, b) => b.score - a.score);
+
+    const bestCard = ranked[0]?.card;
+    if (!bestCard?.path) return storeCache(null);
+
+    const safePath = sanitizeRelativeMirrorPath(bestCard.path);
+    if (!safePath) return storeCache(null);
+
+    const detFetch = await fetchFromMirrors(safePath);
+    let detail = parseMovieDetail(detFetch.html, safePath, detFetch.finalOrigin);
+    detail = await enrichWithPd2Player(detFetch.html, safePath, detFetch.finalOrigin, detail);
+
+    // Select matching episode
+    let matchedEp: MlbdEpisodeItem | null = null;
+    if (isSeries && detail.episodes.length > 0) {
+      matchedEp =
+        detail.episodes.find(
+          (e) =>
+            (e.number === targetEp || (e.number === null && targetEp === 1)) &&
+            (e.season === null || e.season === targetSe)
+        ) ||
+        detail.episodes.find((e) => e.number === targetEp) ||
+        null;
+      if (!matchedEp) return storeCache(null);
+    } else if (detail.episodes.length > 0) {
+      matchedEp = detail.episodes[0];
+    }
+
+    const sources: MlbdHdFallbackResult['sources'] = [];
+    let maxQuality = 0;
+
+    if (matchedEp?.sources?.length) {
+      for (const s of matchedEp.sources) {
+        const u = String(s.url || '').trim();
+        if (!u) continue;
+        const qNum = s.quality || parseQualityNum(s.qualityLabel || s.name);
+        if (qNum < 720) continue;
+        const isHls = String(s.type || '').toLowerCase() === 'hls' || u.includes('mlbd-hls');
+        const qLabel = qNum >= 2160 ? '2160p' : `${qNum}p`;
+        maxQuality = Math.max(maxQuality, qNum);
+        sources.push({
+          id: `mlbd_hd_${s.id || qNum}`,
+          url: u,
+          proxyUrl: u,
+          downloadUrl: s.downloadUrl || '',
+          quality: qLabel,
+          provider: isHls
+            ? `MovieStreamBD HD HLS (${qLabel})`
+            : `MovieStreamBD HD (${qLabel})`,
+          type: isHls ? 'application/x-mpegURL' : 'video/mp4',
+          format: isHls ? 'HLS' : 'MP4',
+          audioLanguage: s.audio || '',
+          sizeBytes: 0,
+          serverOk: true,
+          autoFast: true,
+          serverLatencyMs: 180,
+          directAttachment: false,
+          skipProbe: true,
+        });
+      }
+    }
+
+    const downloads: MlbdHdFallbackResult['downloads'] = [];
+    for (let i = 0; i < (detail.downloadButtons || []).length; i++) {
+      const b = detail.downloadButtons[i];
+      if (!b?.url || b.isBatch) continue;
+      if (isSeries) {
+        if (b.episode !== undefined && b.episode !== null && b.episode !== targetEp) continue;
+        if (b.season !== undefined && b.season !== null && b.season !== targetSe) continue;
+      }
+      const qNum = parseQualityNum(b.quality || b.label);
+      if (qNum < 720) continue;
+      const qLabel = qNum >= 2160 ? '4K (2160p)' : `${qNum}p`;
+      maxQuality = Math.max(maxQuality, qNum);
+      downloads.push({
+        id: `mlbd_dl_${i}_${qNum}`,
+        url: b.url,
+        downloadUrl: b.url,
+        quality: qLabel,
+        sizeText: b.size || '',
+        provider: 'MovieStreamBD HD Mirror',
+        type: 'gateway',
+        format: /mkv/i.test(b.label || '') ? 'MKV' : 'MP4',
+        label: b.label || qLabel,
+        serverOk: true,
+      });
+    }
+
+    if (sources.length === 0 && downloads.length === 0) {
+      return storeCache(null);
+    }
+
+    sources.sort((a, b) => parseQualityNum(b.quality) - parseQualityNum(a.quality));
+    downloads.sort((a, b) => parseQualityNum(b.quality) - parseQualityNum(a.quality));
+
+    return storeCache({
+      sources,
+      downloads,
+      maxQuality,
+      matchedTitle: detail.title || bestCard.title,
+    });
+  } catch {
+    return storeCache(null);
+  }
+}
+
+

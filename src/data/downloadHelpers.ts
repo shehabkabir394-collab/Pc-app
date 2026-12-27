@@ -318,8 +318,9 @@ export function buildMirrorDownloadLinks(opts: {
   path: string;
   episode?: EpisodeItem | null;
   episodeIndex?: number;
+  isPack?: boolean;
 }): MirrorDownloadLink[] {
-  const { rawSources, title, episode, episodeIndex = 0 } = opts;
+  const { rawSources, title, episode, episodeIndex = 0, isPack = false } = opts;
   const se = episode ? episode.seasonNumber || 0 : 0;
   const epNum = episode ? episode.episodeNumber || episode.number || episodeIndex + 1 : 1;
   const epSuffix =
@@ -329,7 +330,9 @@ export function buildMirrorDownloadLinks(opts: {
         : episode.kind?.toLowerCase().includes('feature')
           ? ''
           : ` - Episode ${epNum}`
-      : '';
+      : isPack
+        ? ' - Complete Pack'
+        : '';
   const filenameBase = safeDownloadName(`${title}${epSuffix}`);
 
   const seen = new Map<string, MirrorDownloadLink>();
@@ -343,7 +346,18 @@ export function buildMirrorDownloadLinks(opts: {
 
     const gateway = isGatewaySource(s);
     const qInfo = normalizeDownloadQuality(s.quality || s.label || 'HD');
-    const filename = `${filenameBase} - ${qInfo.label.replace(/\s+/g, '-')}.mp4`;
+    const extHint = `${candidate} ${s.label || ''} ${s.quality || ''} ${(s as any).format || ''}`.toLowerCase();
+    const extMatch = extHint.match(/\.(zip|rar|7z|mkv|webm|mov|avi|m4v|mp4)(?:$|[?\s#])/i);
+    const inferredExt = extMatch?.[1]
+      ? extMatch[1].toLowerCase()
+      : /\b(zip|rar|7z)\b/i.test(extHint)
+        ? (extHint.match(/\b(zip|rar|7z)\b/i)?.[1] || 'zip').toLowerCase()
+        : /\b(mkv|webm|mov)\b/i.test(extHint)
+          ? (extHint.match(/\b(mkv|webm|mov)\b/i)?.[1] || 'mp4').toLowerCase()
+          : isPack || /\b(?:complete|full|all\s*episodes?|season)\s*pack\b/i.test(extHint)
+            ? 'zip'
+            : 'mp4';
+    const filename = `${filenameBase} - ${qInfo.label.replace(/\s+/g, '-')}.${inferredExt}`;
 
     let finalUrl = toUpstreamDirectUrl(candidate);
     if (!gateway) {
@@ -542,69 +556,117 @@ export async function downloadVerifiedChunked(opts: {
         return new Blob([firstSlice], { type: 'video/mp4' });
       }
 
-      // If server supports 206 Partial Content and known totalBytes > 0, run 4 MB chunk loop
+      // Determine real MIME type for Blob output so MKV/WebM/ZIP aren't mislabeled as MP4
+      const resolvedMime = (() => {
+        if (contentType && !contentType.startsWith('application/octet-stream')) {
+          return contentType.split(';')[0].trim();
+        }
+        const m = targetUrl.toLowerCase().match(/\.(zip|rar|7z|mkv|webm|mov|avi|m4v|mp4)(?:$|\?)/);
+        if (m?.[1] === 'zip') return 'application/zip';
+        if (m?.[1] === 'rar') return 'application/vnd.rar';
+        if (m?.[1] === '7z') return 'application/x-7z-compressed';
+        if (m?.[1] === 'mkv') return 'video/x-matroska';
+        if (m?.[1] === 'webm') return 'video/webm';
+        if (m?.[1] === 'mov') return 'video/quicktime';
+        if (m?.[1] === 'avi') return 'video/x-msvideo';
+        return 'video/mp4';
+      })();
+
+      // If server supports 206 Partial Content and known totalBytes > 0, run 4 parallel 4 MB workers
       if (probeResp.status === 206 && totalBytes > 0) {
-        const chunks: Uint8Array<ArrayBuffer>[] = [];
         const totalChunks = Math.ceil(totalBytes / CHUNK_SIZE);
-        let offset = 0;
-        let chunkIdx = 0;
+        const chunks: Array<Uint8Array<ArrayBuffer> | null> = new Array(totalChunks).fill(null);
+        const concurrency = Math.min(4, totalChunks);
+        let nextChunkIdx = 0;
+        let completedBytes = 0;
+        let completedCount = 0;
+        let fatalErr: unknown = null;
+        let lastEmit = 0;
 
-        while (offset < totalBytes) {
-          if (opts.signal.aborted) throw new DOMException('Cancelled', 'AbortError');
-          const end = Math.min(totalBytes - 1, offset + CHUNK_SIZE - 1);
-          let buf: Uint8Array<ArrayBuffer> | null = null;
-
-          for (let attempt = 1; attempt <= MAX_CHUNK_RETRIES; attempt++) {
-            try {
-              const r = await fetch(targetUrl, {
-                headers: { Range: `bytes=${offset}-${end}` },
-                signal: opts.signal,
-              });
-              if (r.status !== 206) {
-                throw new Error(`Expected HTTP 206 for chunk, got ${r.status}`);
-              }
-              const chunkRange = r.headers.get('content-range') || '';
-              const chunkMatch = chunkRange.match(/bytes\s+(\d+)-/i);
-              if (chunkMatch && Number(chunkMatch[1]) !== offset) {
-                throw new Error('Server returned mismatched byte range');
-              }
-              const arrBuf = await r.arrayBuffer();
-              const u8 = new Uint8Array(arrBuf);
-              if (u8.byteLength === 0) {
-                throw new Error('Empty chunk received');
-              }
-              if (offset === 0 && looksLikeErrorTextBytes(u8)) {
-                throw new Error('Invalid media chunk');
-              }
-              buf = u8;
-              break;
-            } catch (err: any) {
-              if (err?.name === 'AbortError') throw err;
-              if (attempt === MAX_CHUNK_RETRIES) throw err;
-              await new Promise((res) => setTimeout(res, 450 * attempt));
-            }
-          }
-
-          if (!buf) throw new Error('Chunk retry exhausted');
-          chunks.push(buf);
-          offset += buf.byteLength;
-          chunkIdx += 1;
-
-          const elapsed = Math.max(0.1, (performance.now() - startedAt) / 1000);
+        const emitProgress = (force = false) => {
+          const now = performance.now();
+          if (!force && now - lastEmit < 140) return;
+          lastEmit = now;
+          const elapsed = Math.max(0.1, (now - startedAt) / 1000);
           opts.onProgress({
-            downloadedBytes: offset,
+            downloadedBytes: completedBytes,
             totalBytes,
-            percent: Math.min(100, Math.round((offset / totalBytes) * 100)),
-            bytesPerSec: offset / elapsed,
-            chunkIndex: chunkIdx,
+            percent: Math.min(100, Math.round((completedBytes / totalBytes) * 100)),
+            bytesPerSec: completedBytes / elapsed,
+            chunkIndex: completedCount,
             totalChunks,
           });
+        };
+
+        const worker = async () => {
+          while (!fatalErr) {
+            if (opts.signal.aborted) throw new DOMException('Cancelled', 'AbortError');
+            const idx = nextChunkIdx;
+            if (idx >= totalChunks) break;
+            nextChunkIdx += 1;
+
+            const start = idx * CHUNK_SIZE;
+            const end = Math.min(totalBytes - 1, start + CHUNK_SIZE - 1);
+            const expectedLen = end - start + 1;
+            let buf: Uint8Array<ArrayBuffer> | null = null;
+
+            for (let attempt = 1; attempt <= MAX_CHUNK_RETRIES + 2; attempt++) {
+              if (fatalErr) return;
+              try {
+                const r = await fetch(targetUrl, {
+                  headers: { Range: `bytes=${start}-${end}` },
+                  signal: opts.signal,
+                });
+                if (r.status !== 206) {
+                  throw new Error(`Expected HTTP 206 for chunk, got ${r.status}`);
+                }
+                const chunkRange = r.headers.get('content-range') || '';
+                const chunkMatch = chunkRange.match(/bytes\s+(\d+)-/i);
+                if (chunkMatch && Number(chunkMatch[1]) !== start) {
+                  throw new Error('Server returned mismatched byte range');
+                }
+                const arrBuf = await r.arrayBuffer();
+                const u8 = new Uint8Array(arrBuf);
+                if (u8.byteLength !== expectedLen) {
+                  throw new Error(`Incomplete chunk (${u8.byteLength}/${expectedLen})`);
+                }
+                if (start === 0 && looksLikeErrorTextBytes(u8)) {
+                  throw new Error('Invalid media chunk');
+                }
+                buf = u8;
+                break;
+              } catch (err: any) {
+                if (err?.name === 'AbortError') throw err;
+                if (attempt >= MAX_CHUNK_RETRIES + 2) throw err;
+                await new Promise((res) => setTimeout(res, 400 * attempt));
+              }
+            }
+
+            if (!buf) throw new Error('Chunk retry exhausted');
+            chunks[idx] = buf;
+            completedBytes += buf.byteLength;
+            completedCount += 1;
+            emitProgress(completedCount === totalChunks);
+          }
+        };
+
+        try {
+          await Promise.all(
+            Array.from({ length: concurrency }, () =>
+              worker().catch((err) => {
+                if (!fatalErr) fatalErr = err;
+                throw err;
+              })
+            )
+          );
+        } catch (err) {
+          throw fatalErr || err;
         }
 
-        if (offset < totalBytes) {
+        if (completedBytes !== totalBytes || chunks.some((c) => c === null)) {
           throw new Error('Download incomplete before full file size');
         }
-        return new Blob(chunks, { type: 'video/mp4' });
+        return new Blob(chunks as Uint8Array<ArrayBuffer>[], { type: resolvedMime });
       }
 
       // Fallback: full streaming GET when server ignores Range header
@@ -664,7 +726,7 @@ export async function downloadVerifiedChunked(opts: {
         chunkIndex: 1,
         totalChunks: 1,
       });
-      return new Blob(parts, { type: 'video/mp4' });
+      return new Blob(parts, { type: resolvedMime });
     } catch (err: any) {
       if (err?.name === 'AbortError') throw err;
       lastError = err?.message || 'Network error';
@@ -673,3 +735,67 @@ export async function downloadVerifiedChunked(opts: {
 
   throw new Error(lastError);
 }
+
+export async function prepareSeriesPackZip(args: {
+  title: string;
+  path: string;
+  season: number;
+  quality?: string;
+  episodes: EpisodeItem[];
+}): Promise<{ ok: boolean; zipUrl?: string; filename?: string; episodeCount?: number; error?: string }> {
+  const payloadEpisodes = args.episodes
+    .slice(0, 120)
+    .map((ep, idx) => {
+      const combined = [...(ep.downloadButtons || []), ...(ep.sources || [])];
+      const preferred =
+        combined.find((s) => !isHlsSource(s) && !isGatewaySource(s) && (s.downloadUrl || s.url)) ||
+        combined.find((s) => !isHlsSource(s) && (s.downloadUrl || s.url)) ||
+        null;
+      const sourceUrl = preferred
+        ? sanitizeMediaUrl(preferred.downloadUrl || preferred.url || preferred.proxyUrl || '')
+        : '';
+      return {
+        number: ep.episodeNumber || ep.number || idx + 1,
+        season: ep.seasonNumber || args.season || 0,
+        label: ep.label || `Episode ${ep.episodeNumber || ep.number || idx + 1}`,
+        sourceUrl,
+      };
+    });
+
+  if (payloadEpisodes.length === 0) {
+    return { ok: false, error: 'No episodes available for ZIP pack.' };
+  }
+
+  try {
+    const resp = await fetch('/api/movie-api/prepare-pack-zip', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        title: args.title,
+        path: args.path,
+        season: args.season,
+        quality: args.quality || 'HD',
+        episodes: payloadEpisodes,
+      }),
+    });
+    const data = (await resp.json()) as {
+      ok?: boolean;
+      zipUrl?: string;
+      filename?: string;
+      episodeCount?: number;
+      error?: string;
+    };
+    if (!resp.ok || !data.ok || !data.zipUrl) {
+      return { ok: false, error: data.error || 'Could not prepare ZIP pack.' };
+    }
+    return {
+      ok: true,
+      zipUrl: data.zipUrl,
+      filename: data.filename,
+      episodeCount: data.episodeCount || payloadEpisodes.length,
+    };
+  } catch {
+    return { ok: false, error: 'Network error while preparing ZIP pack.' };
+  }
+}
+

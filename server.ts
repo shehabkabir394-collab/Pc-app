@@ -7,7 +7,11 @@ import zlib from 'node:zlib';
 import { Readable } from 'node:stream';
 import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web';
 import { fileURLToPath } from 'node:url';
-import { createMovieLinkBdRouter } from './movielinkbd.ts';
+import {
+  createMovieLinkBdRouter,
+  fetchMlbdHdFallback,
+  resolveMlbdTokenUrl,
+} from './movielinkbd.ts';
 
 const __filename =
   typeof import.meta.url === 'string' && import.meta.url
@@ -1808,7 +1812,13 @@ async function fetchMovieBoxStreamsAndCaptions(
   se: number,
   ep: number,
   bypassCache = false
-): Promise<{ sources: any[]; downloads: any[]; subtitles: any[]; vipLockedOnly?: boolean } | null> {
+): Promise<{
+  sources: any[];
+  downloads: any[];
+  subtitles: any[];
+  vipLockedOnly?: boolean;
+  hasVipLockedHd?: boolean;
+} | null> {
   const detailReferer = `${MOVIEBOX_PLAYER_REFERER}movies/${encodeURIComponent(detailPath)}?id=${encodeURIComponent(subjectId)}`;
 
   const tryDownload = async (sIdx: number, eIdx: number) => {
@@ -1875,9 +1885,20 @@ async function fetchMovieBoxStreamsAndCaptions(
       return /^https?:\/\//i.test(u) && !isMovieBoxDeprecationClip(st);
     });
 
-  let sawVipLockedEntry =
-    Array.isArray(dlData?.downloads) &&
-    dlData.downloads.some((st: any) => Boolean(st?.vipLocked) && !String(st?.url || '').trim());
+  const hasLockedEntry = (d: any) =>
+    Array.isArray(d?.downloads) &&
+    d.downloads.some((st: any) => Boolean(st?.vipLocked) && !String(st?.url || '').trim());
+  const hasLockedHdEntry = (d: any) =>
+    Array.isArray(d?.downloads) &&
+    d.downloads.some(
+      (st: any) =>
+        Boolean(st?.vipLocked) &&
+        !String(st?.url || '').trim() &&
+        (Number(st?.resolution || st?.resolutions || 0) || 0) >= 720
+    );
+
+  let sawVipLockedEntry = hasLockedEntry(dlData);
+  let sawVipLockedHd = hasLockedHdEntry(dlData);
 
   let rawStreams = extractPlayable(dlData);
   if (rawStreams.length === 0 && se === 0) {
@@ -1887,12 +1908,8 @@ async function fetchMovieBoxStreamsAndCaptions(
       dlData = altDl;
       rawStreams = altPlayable;
     }
-    if (
-      Array.isArray(altDl?.downloads) &&
-      altDl.downloads.some((st: any) => Boolean(st?.vipLocked) && !String(st?.url || '').trim())
-    ) {
-      sawVipLockedEntry = true;
-    }
+    if (hasLockedEntry(altDl)) sawVipLockedEntry = true;
+    if (hasLockedHdEntry(altDl)) sawVipLockedHd = true;
   } else if (rawStreams.length === 0 && se === 1 && ep === 1) {
     const altDl = await tryDownload(0, 0);
     const altPlayable = extractPlayable(altDl);
@@ -1900,12 +1917,8 @@ async function fetchMovieBoxStreamsAndCaptions(
       dlData = altDl;
       rawStreams = altPlayable;
     }
-    if (
-      Array.isArray(altDl?.downloads) &&
-      altDl.downloads.some((st: any) => Boolean(st?.vipLocked) && !String(st?.url || '').trim())
-    ) {
-      sawVipLockedEntry = true;
-    }
+    if (hasLockedEntry(altDl)) sawVipLockedEntry = true;
+    if (hasLockedHdEntry(altDl)) sawVipLockedHd = true;
   }
 
   let rawCaptions: any[] = Array.isArray(dlData?.captions) ? dlData.captions : [];
@@ -1924,7 +1937,9 @@ async function fetchMovieBoxStreamsAndCaptions(
   }
 
   if (rawStreams.length === 0) {
-    return sawVipLockedEntry ? { sources: [], downloads: [], subtitles: [], vipLockedOnly: true } : null;
+    return sawVipLockedEntry
+      ? { sources: [], downloads: [], subtitles: [], vipLockedOnly: true, hasVipLockedHd: sawVipLockedHd }
+      : null;
   }
 
   const sources: any[] = [];
@@ -1956,7 +1971,9 @@ async function fetchMovieBoxStreamsAndCaptions(
   }
 
   if (sources.length === 0) {
-    return sawVipLockedEntry ? { sources: [], downloads: [], subtitles: [], vipLockedOnly: true } : null;
+    return sawVipLockedEntry
+      ? { sources: [], downloads: [], subtitles: [], vipLockedOnly: true, hasVipLockedHd: sawVipLockedHd }
+      : null;
   }
   sources.sort((a, b) => (parseInt(b.quality, 10) || 0) - (parseInt(a.quality, 10) || 0));
 
@@ -1999,6 +2016,7 @@ async function fetchMovieBoxStreamsAndCaptions(
     sources,
     downloads: [...sources],
     subtitles,
+    hasVipLockedHd: sawVipLockedHd,
   };
 }
 
@@ -2262,6 +2280,44 @@ function sanitizeDownloadFilename(raw: string, fallback = 'MovieStreamBD-Video.m
     .slice(0, 150);
   if (!cleaned) return fallback;
   return /\.[a-z0-9]{2,5}$/i.test(cleaned) ? cleaned : `${cleaned}.mp4`;
+}
+
+function inferMediaMimeType(filename: string, sourceUrl: string, upstreamCt: string): string {
+  const ct = String(upstreamCt || '').trim();
+  const ctLow = ct.toLowerCase();
+  const isGeneric =
+    !ctLow ||
+    ctLow.startsWith('application/octet-stream') ||
+    ctLow.startsWith('binary/octet-stream') ||
+    ctLow.startsWith('image/');
+  if (!isGeneric) return ct;
+
+  const hint = `${filename || ''} ${sourceUrl || ''}`.toLowerCase();
+  const extMatch = hint.match(/\.(zip|rar|7z|tar|gz|mkv|webm|mov|avi|m4v|mp4)(?:$|[?\s#])/i);
+  switch (extMatch?.[1]) {
+    case 'zip':
+      return 'application/zip';
+    case 'rar':
+      return 'application/vnd.rar';
+    case '7z':
+      return 'application/x-7z-compressed';
+    case 'tar':
+      return 'application/x-tar';
+    case 'gz':
+      return 'application/gzip';
+    case 'mkv':
+      return 'video/x-matroska';
+    case 'webm':
+      return 'video/webm';
+    case 'mov':
+      return 'video/quicktime';
+    case 'avi':
+      return 'video/x-msvideo';
+    case 'm4v':
+    case 'mp4':
+    default:
+      return 'video/mp4';
+  }
 }
 
 function sanitizeRangeHeader(raw: string | undefined): string {
@@ -2861,27 +2917,6 @@ function parseUpstreamByteSpan(headers: Headers): {
   };
 }
 
-async function readWithStallTimeout<T>(
-  promise: Promise<T>,
-  timeoutMs: number,
-  onTimeout: () => void
-): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => {
-          onTimeout();
-          reject(new Error('Upstream stream stalled'));
-        }, timeoutMs);
-      }),
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
-
 async function pumpUpstreamWithAutoResume(opts: {
   initialResp: globalThis.Response;
   res: Response;
@@ -2919,6 +2954,15 @@ async function pumpUpstreamWithAutoResume(opts: {
 
     const reader = body.getReader();
     let streamError: unknown = null;
+    let lastProgressAt = Date.now();
+    let stalled = false;
+    const stallCheckInterval = setInterval(() => {
+      if (Date.now() - lastProgressAt >= stallTimeoutMs) {
+        stalled = true;
+        clearInterval(stallCheckInterval);
+        void reader.cancel().catch(() => {});
+      }
+    }, Math.min(5_000, Math.max(1_000, Math.floor(stallTimeoutMs / 4))));
 
     try {
       while (true) {
@@ -2926,16 +2970,14 @@ async function pumpUpstreamWithAutoResume(opts: {
           void reader.cancel().catch(() => {});
           return;
         }
-        const { done, value } = await readWithStallTimeout(
-          reader.read(),
-          stallTimeoutMs,
-          () => {
-            void reader.cancel().catch(() => {});
-          }
-        );
+        const { done, value } = await reader.read();
+        lastProgressAt = Date.now();
+        if (stalled) {
+          throw new Error('Upstream stream stalled');
+        }
         if (done) break;
         if (value && value.byteLength > 0 && !opts.res.destroyed && !opts.res.writableEnded) {
-          let chunk = Buffer.from(value);
+          let chunk = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
           // Guard against accidental overshoot beyond declared Content-Length
           if (expectedBytes > 0 && sentBytes + chunk.byteLength > expectedBytes) {
             const allowed = expectedBytes - sentBytes;
@@ -2956,6 +2998,7 @@ async function pumpUpstreamWithAutoResume(opts: {
               opts.res.once('close', doneDrain);
               opts.res.once('error', doneDrain);
             });
+            lastProgressAt = Date.now();
           }
           if (expectedBytes > 0 && sentBytes >= expectedBytes) {
             void reader.cancel().catch(() => {});
@@ -2966,6 +3009,8 @@ async function pumpUpstreamWithAutoResume(opts: {
     } catch (err) {
       streamError = err;
       void reader.cancel().catch(() => {});
+    } finally {
+      clearInterval(stallCheckInterval);
     }
 
     if (opts.isClientClosed() || opts.res.destroyed || opts.res.writableEnded) return;
@@ -3049,6 +3094,7 @@ async function proxyUpstreamMedia(
     req.setTimeout(0);
     res.setTimeout(0);
     res.socket?.setKeepAlive?.(true, 30_000);
+    res.socket?.setNoDelay?.(true);
   }
 
   const qs = [...safeParams.keys()].length > 0 ? `?${safeParams.toString()}` : '';
@@ -5704,6 +5750,18 @@ async function createServer() {
     // Primary: MovieBox Direct MP4 Streams + Official Captions (Endpoints #11 & #12)
     const mbTarget = await resolveMovieBoxTarget(itemPath, title, subjectId);
     let mbVipLockedOnly = false;
+    const parseStreamHeight = (q: unknown): number => {
+      const s = String(q || '').toLowerCase();
+      if (/\b4k\b|2160/.test(s)) return 2160;
+      if (/1440|2k/.test(s)) return 1440;
+      const m = s.match(/(\d{3,4})/);
+      return m ? Number(m[1]) : 0;
+    };
+    const knownMeta = findKnownMediaByHint(itemPath, title, mbTarget?.subjectId || subjectId);
+    const lookupTitle = title || knownMeta?.title || '';
+    const lookupYear = knownMeta?.year || '';
+    const isSeriesTitle = se > 0 || knownMeta?.type === 'series' || knownMeta?.type === 'anime';
+
     if (mbTarget) {
       const mbPlay = await fetchMovieBoxStreamsAndCaptions(
         mbTarget.subjectId,
@@ -5715,19 +5773,66 @@ async function createServer() {
       if (mbPlay?.vipLockedOnly) {
         mbVipLockedOnly = true;
       }
-      if (mbPlay && mbPlay.sources.length > 0) {
-        recordRealtimeTrendingHit(
-          findKnownMediaByHint(itemPath, title, mbTarget.subjectId),
-          4,
-          cleanStr(req.ip || 'anon', 64)
-        );
+
+      const mbSources = mbPlay?.sources || [];
+      const mbDownloads = mbPlay?.downloads || [];
+      const mbSubtitles = mbPlay?.subtitles || [];
+      const maxMbQuality = mbSources.reduce(
+        (mx, s) => Math.max(mx, parseStreamHeight(s?.quality)),
+        0
+      );
+
+      // When MovieBox caps a title at 360p/480p or VIP-locks 1080p, enrich with unlocked HD mirrors (720p/1080p/4K)
+      let mergedSources = [...mbSources];
+      let mergedDownloads = [...mbDownloads];
+      if (lookupTitle && (maxMbQuality < 1080 || mbPlay?.hasVipLockedHd || mbVipLockedOnly)) {
+        try {
+          const hdFallback = await Promise.race([
+            fetchMlbdHdFallback({
+              title: lookupTitle,
+              se,
+              ep,
+              year: lookupYear,
+              isSeries: isSeriesTitle,
+            }),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 6500)),
+          ]);
+          if (hdFallback) {
+            const extraSources = hdFallback.sources.filter(
+              (s) => parseStreamHeight(s.quality) > maxMbQuality || mbSources.length === 0
+            );
+            if (extraSources.length > 0) {
+              mergedSources = [...extraSources, ...mbSources];
+            }
+            const extraDownloads = hdFallback.downloads.filter(
+              (d) => parseStreamHeight(d.quality) > maxMbQuality || mbDownloads.length === 0
+            );
+            if (extraDownloads.length > 0) {
+              mergedDownloads = [...extraDownloads, ...mbDownloads];
+            }
+          }
+        } catch {
+          // keep MovieBox streams if HD enrichment fails
+        }
+      }
+
+      if (mergedSources.length > 0) {
+        mergedSources.sort((a, b) => {
+          const qa = parseStreamHeight(a?.quality);
+          const qb = parseStreamHeight(b?.quality);
+          if (qb !== qa) return qb - qa;
+          const aHls = String(a?.format || '').toLowerCase() === 'hls' ? 1 : 0;
+          const bHls = String(b?.format || '').toLowerCase() === 'hls' ? 1 : 0;
+          return bHls - aHls;
+        });
+        recordRealtimeTrendingHit(knownMeta, 4, cleanStr(req.ip || 'anon', 64));
         const payload = {
           ok: true,
-          sources: mbPlay.sources,
-          downloads: mbPlay.downloads,
-          subtitles: mbPlay.subtitles,
+          sources: mergedSources,
+          downloads: mergedDownloads,
+          subtitles: mbSubtitles,
         };
-        probedStreamCache.set(probeCacheKey, { data: payload, expiresAt: Date.now() + 90_000 });
+        probedStreamCache.set(probeCacheKey, { data: payload, expiresAt: Date.now() + 180_000 });
         res.setHeader('Cache-Control', 'public, max-age=45, stale-while-revalidate=120');
         res.json(payload);
         return;
@@ -5866,6 +5971,7 @@ async function createServer() {
       req.setTimeout(0);
       res.setTimeout(0);
       res.socket?.setKeepAlive?.(true, 30_000);
+      res.socket?.setNoDelay?.(true);
     }
 
     let clientClosed = false;
@@ -5921,10 +6027,11 @@ async function createServer() {
         return;
       }
 
-      const outCt =
-        !rawCt || rawCt.startsWith('image/') || rawCt.startsWith('application/octet-stream')
-          ? 'video/mp4'
-          : upstreamResp.headers.get('content-type') || 'video/mp4';
+      const outCt = inferMediaMimeType(
+        filenameParam,
+        directUrl,
+        upstreamResp.headers.get('content-type') || ''
+      );
       const cl = upstreamResp.headers.get('content-length');
       const cr = upstreamResp.headers.get('content-range');
       const ar = upstreamResp.headers.get('accept-ranges') || 'bytes';
@@ -6057,6 +6164,581 @@ async function createServer() {
   };
   app.get('/api/movie-api/download-file', handleDownloadFile);
   app.head('/api/movie-api/download-file', handleDownloadFile);
+
+  // Zero-dependency streaming ZIP64 series pack builder
+  interface PackZipEpisodeSpec {
+    number: number;
+    season: number;
+    label: string;
+    sourceUrl: string;
+  }
+  interface PackZipJob {
+    id: string;
+    title: string;
+    itemPath: string;
+    season: number;
+    quality: string;
+    filename: string;
+    episodes: PackZipEpisodeSpec[];
+    createdAt: number;
+  }
+  const PACK_ZIP_TTL_MS = 30 * 60_000;
+  const PACK_ZIP_MAX_JOBS = 200;
+  const packZipJobs = new Map<string, PackZipJob>();
+
+  const CRC32_TABLE = (() => {
+    const tbl = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let j = 0; j < 8; j++) {
+        c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      }
+      tbl[i] = c >>> 0;
+    }
+    return tbl;
+  })();
+
+  const crc32Update = (crc: number, buf: Uint8Array): number => {
+    let c = crc ^ 0xffffffff;
+    for (let i = 0; i < buf.length; i++) {
+      c = CRC32_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+    }
+    return (c ^ 0xffffffff) >>> 0;
+  };
+
+  const writeZipChunk = async (res: Response, chunk: Buffer): Promise<boolean> => {
+    if (res.destroyed || res.writableEnded) return false;
+    const ok = res.write(chunk);
+    if (!ok && !res.destroyed && !res.writableEnded) {
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          res.off('drain', done);
+          res.off('close', done);
+          res.off('error', done);
+          resolve();
+        };
+        res.once('drain', done);
+        res.once('close', done);
+        res.once('error', done);
+      });
+    }
+    return !res.destroyed && !res.writableEnded;
+  };
+
+  const prunePackZipJobs = () => {
+    const now = Date.now();
+    for (const [id, job] of packZipJobs.entries()) {
+      if (now - job.createdAt > PACK_ZIP_TTL_MS) packZipJobs.delete(id);
+    }
+    while (packZipJobs.size >= PACK_ZIP_MAX_JOBS) {
+      const oldest = packZipJobs.keys().next().value;
+      if (!oldest) break;
+      packZipJobs.delete(oldest);
+    }
+  };
+
+  const sanitizeZipEntryExt = (rawUrl: string, rawCt: string, fallback = 'mp4'): string => {
+    const urlMatch = rawUrl.match(/\.(mkv|webm|mov|avi|m4v|mp4)(?:$|\?)/i);
+    if (urlMatch?.[1]) return urlMatch[1].toLowerCase();
+    const ct = rawCt.toLowerCase();
+    if (ct.includes('matroska')) return 'mkv';
+    if (ct.includes('webm')) return 'webm';
+    if (ct.includes('quicktime')) return 'mov';
+    if (ct.includes('msvideo')) return 'avi';
+    return fallback;
+  };
+
+  const sanitizeZipBaseName = (raw: string, fallback: string): string => {
+    const cleaned = String(raw || '')
+      .replace(/[\r\n"/\\;:*?<>|]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 120);
+    return cleaned || fallback;
+  };
+
+  const resolveEpisodeDownloadTarget = async (
+    job: PackZipJob,
+    ep: PackZipEpisodeSpec
+  ): Promise<string | null> => {
+    const raw = String(ep.sourceUrl || '').trim();
+    if (raw) {
+      try {
+        const u = raw.startsWith('http://') || raw.startsWith('https://')
+          ? new URL(raw)
+          : new URL(raw, 'http://localhost');
+        const k = u.searchParams.get('k');
+        if (k) {
+          const reg = lookupRegisteredMediaUrl(k);
+          if (reg && isSafePublicHttpsUrl(reg)) return reg;
+        }
+        const t = u.searchParams.get('t');
+        if (t) {
+          if (u.pathname.includes('/api/mlbd/go')) {
+            const resolved = await resolveMlbdTokenUrl(t);
+            if (resolved && isSafePublicHttpsUrl(resolved)) return resolved;
+          } else {
+            const fromServer = resolveDirectMediaFromToken(t);
+            if (fromServer && isSafePublicHttpsUrl(fromServer)) return fromServer;
+            const fromMlbd = await resolveMlbdTokenUrl(t);
+            if (fromMlbd && isSafePublicHttpsUrl(fromMlbd)) return fromMlbd;
+          }
+        }
+        if (raw.startsWith('https://')) {
+          const parsed = isSafePublicHttpsUrl(raw);
+          if (parsed && isAllowedDirectMediaHost(parsed.hostname)) {
+            return parsed.toString();
+          }
+        }
+      } catch {
+        // fall through to MovieBox lookup
+      }
+    }
+
+    if (job.itemPath || job.title) {
+      try {
+        const mbTarget = await resolveMovieBoxTarget(job.itemPath, job.title);
+        if (mbTarget) {
+          const mbPlay = await fetchMovieBoxStreamsAndCaptions(
+            mbTarget.subjectId,
+            mbTarget.detailPath,
+            ep.season || 0,
+            ep.number || 1
+          );
+          if (mbPlay && mbPlay.sources.length > 0) {
+            const qDigits = job.quality.replace(/[^0-9]/g, '');
+            const picked =
+              (qDigits && mbPlay.sources.find((s) => String(s.quality || '').includes(qDigits))) ||
+              mbPlay.sources[0];
+            const kMatch = String(picked?.url || '').match(/[?&]k=([^&]+)/);
+            const resolvedDirect = kMatch?.[1]
+              ? lookupRegisteredMediaUrl(decodeURIComponent(kMatch[1]))
+              : null;
+            if (resolvedDirect && isSafePublicHttpsUrl(resolvedDirect)) {
+              return resolvedDirect;
+            }
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return null;
+  };
+
+  app.post('/api/movie-api/prepare-pack-zip', (req: Request, res: Response) => {
+    prunePackZipJobs();
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const title = cleanStr(body.title, 160) || 'MovieStreamBD Series';
+    const itemPath = cleanStr(body.path, 220);
+    const season = cleanInt(body.season, 0, 0, 50);
+    const quality = cleanStr(body.quality, 24) || 'HD';
+    const rawEpisodes = Array.isArray(body.episodes) ? body.episodes : [];
+    const episodes: PackZipEpisodeSpec[] = rawEpisodes
+      .slice(0, 120)
+      .map((entry, idx): PackZipEpisodeSpec | null => {
+        if (!entry || typeof entry !== 'object') return null;
+        const obj = entry as Record<string, unknown>;
+        const epNum = cleanInt(obj.number, idx + 1, 1, 9999);
+        const epSe = cleanInt(obj.season, season, 0, 50);
+        const label = cleanStr(obj.label, 80) || `Episode ${epNum}`;
+        const sourceUrl = cleanStr(obj.sourceUrl, 12_000);
+        return { number: epNum, season: epSe, label, sourceUrl };
+      })
+      .filter((x): x is PackZipEpisodeSpec => Boolean(x));
+
+    if (episodes.length === 0) {
+      res.status(400).json({ ok: false, error: 'No episodes provided for ZIP pack.' });
+      return;
+    }
+
+    const baseTitle = sanitizeZipBaseName(title, 'MovieStreamBD-Series');
+    const seasonTag = season > 0 ? ` - S${String(season).padStart(2, '0')}` : ' - Complete Pack';
+    const qTag = quality ? ` - ${quality.replace(/\s+/g, '-')}` : '';
+    const filename = sanitizeDownloadFilename(`${baseTitle}${seasonTag}${qTag}.zip`, 'MovieStreamBD-Pack.zip');
+
+    const id = crypto.randomBytes(16).toString('base64url');
+    packZipJobs.set(id, {
+      id,
+      title: baseTitle,
+      itemPath,
+      season,
+      quality,
+      filename,
+      episodes,
+      createdAt: Date.now(),
+    });
+
+    res.json({
+      ok: true,
+      id,
+      filename,
+      episodeCount: episodes.length,
+      zipUrl: `/api/movie-api/download-pack-zip?id=${encodeURIComponent(id)}`,
+    });
+  });
+
+  const handleDownloadPackZip = async (req: Request, res: Response) => {
+    const id = cleanStr(req.query.id, 64);
+    const job = id ? packZipJobs.get(id) : undefined;
+    if (!job || Date.now() - job.createdAt > PACK_ZIP_TTL_MS) {
+      res.status(404).json({ ok: false, error: 'ZIP pack link expired. Please prepare the pack again.' });
+      return;
+    }
+
+    const safeFilename = job.filename.toLowerCase().endsWith('.zip')
+      ? job.filename
+      : `${job.filename}.zip`;
+
+    if (req.method === 'HEAD') {
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', `attachment; filename="${safeFilename}"`);
+      res.setHeader('Accept-Ranges', 'none');
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(200).end();
+      return;
+    }
+
+    req.setTimeout(0);
+    res.setTimeout(0);
+    res.socket?.setKeepAlive?.(true, 30_000);
+    res.socket?.setNoDelay?.(true);
+
+    let clientClosed = false;
+    let activeCtrl: AbortController | null = null;
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        clientClosed = true;
+        activeCtrl?.abort();
+      }
+    });
+
+    interface ZipCdEntry {
+      nameBuf: Buffer;
+      crc32: number;
+      size: bigint;
+      offset: bigint;
+      isZip64: boolean;
+    }
+    const cdEntries: ZipCdEntry[] = [];
+    const missingLines: string[] = [];
+    let archiveOffset = 0n;
+    let headersFlushed = false;
+
+    const ensureZipHeaders = () => {
+      if (headersFlushed) return;
+      headersFlushed = true;
+      res.status(200);
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', `attachment; filename="${safeFilename}"`);
+      res.setHeader('Accept-Ranges', 'none');
+      res.setHeader('Cache-Control', 'no-store');
+      if (typeof res.flushHeaders === 'function') res.flushHeaders();
+    };
+
+    const writeLocalEntry = async (
+      entryName: string,
+      resp: globalThis.Response | null,
+      inMemBody?: Buffer
+    ): Promise<boolean> => {
+      const nameBuf = Buffer.from(entryName, 'utf8');
+      const offset = archiveOffset;
+      const clNum = resp ? Number(resp.headers.get('content-length') || 0) : inMemBody?.length || 0;
+      const useZip64Entry = Number.isFinite(clNum) && clNum >= 0xffffffff;
+      const versionNeeded = useZip64Entry ? 45 : 20;
+
+      const extraBuf = useZip64Entry ? Buffer.alloc(20) : Buffer.alloc(0);
+      if (useZip64Entry) {
+        extraBuf.writeUInt16LE(0x0001, 0);
+        extraBuf.writeUInt16LE(16, 2);
+        // uncomp & comp sizes unknown upfront in streaming data-descriptor mode
+      }
+
+      const lfh = Buffer.alloc(30);
+      lfh.writeUInt32LE(0x04034b50, 0); // PK\x03\x04
+      lfh.writeUInt16LE(versionNeeded, 4);
+      lfh.writeUInt16LE(0x0808, 6); // UTF-8 + data descriptor
+      lfh.writeUInt16LE(0, 8); // STORE (method 0)
+      lfh.writeUInt16LE(0, 10); // mod time
+      lfh.writeUInt16LE(0x5a21, 12); // mod date
+      lfh.writeUInt32LE(0, 14); // crc32 (in descriptor)
+      lfh.writeUInt32LE(useZip64Entry ? 0xffffffff : 0, 18); // comp size
+      lfh.writeUInt32LE(useZip64Entry ? 0xffffffff : 0, 22); // uncomp size
+      lfh.writeUInt16LE(nameBuf.length, 26);
+      lfh.writeUInt16LE(extraBuf.length, 28);
+
+      if (!(await writeZipChunk(res, lfh))) return false;
+      if (!(await writeZipChunk(res, nameBuf))) return false;
+      if (extraBuf.length > 0 && !(await writeZipChunk(res, extraBuf))) return false;
+      archiveOffset += BigInt(lfh.length + nameBuf.length + extraBuf.length);
+
+      let crc = 0;
+      let size = 0n;
+
+      if (inMemBody) {
+        crc = crc32Update(crc, inMemBody);
+        size = BigInt(inMemBody.length);
+        if (inMemBody.length > 0 && !(await writeZipChunk(res, inMemBody))) return false;
+      } else if (resp?.body) {
+        const reader = resp.body.getReader();
+        try {
+          while (true) {
+            if (clientClosed || res.destroyed || res.writableEnded) {
+              void reader.cancel().catch(() => {});
+              return false;
+            }
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value && value.byteLength > 0) {
+              const chunk = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+              crc = crc32Update(crc, chunk);
+              size += BigInt(chunk.length);
+              if (!(await writeZipChunk(res, chunk))) {
+                void reader.cancel().catch(() => {});
+                return false;
+              }
+            }
+          }
+        } finally {
+          void reader.cancel().catch(() => {});
+        }
+      }
+
+      archiveOffset += size;
+      const actualZip64 = useZip64Entry || size >= 0xffffffffn;
+      const dd = Buffer.alloc(useZip64Entry ? 24 : 16);
+      dd.writeUInt32LE(0x08074b50, 0); // PK\x07\x08
+      dd.writeUInt32LE(crc >>> 0, 4);
+      if (useZip64Entry) {
+        dd.writeBigUInt64LE(size, 8);
+        dd.writeBigUInt64LE(size, 16);
+      } else {
+        dd.writeUInt32LE(Number(size & 0xffffffffn), 8);
+        dd.writeUInt32LE(Number(size & 0xffffffffn), 12);
+      }
+      if (!(await writeZipChunk(res, dd))) return false;
+      archiveOffset += BigInt(dd.length);
+
+      cdEntries.push({
+        nameBuf,
+        crc32: crc >>> 0,
+        size,
+        offset,
+        isZip64: actualZip64 || offset >= 0xffffffffn,
+      });
+      return true;
+    };
+
+    const usedNames = new Set<string>();
+    const makeUniqueName = (base: string, ext: string): string => {
+      let candidate = `${base}.${ext}`;
+      let i = 2;
+      while (usedNames.has(candidate.toLowerCase())) {
+        candidate = `${base} (${i}).${ext}`;
+        i += 1;
+      }
+      usedNames.add(candidate.toLowerCase());
+      return candidate;
+    };
+
+    try {
+      for (const ep of job.episodes) {
+        if (clientClosed || res.destroyed || res.writableEnded) return;
+        const seTag = ep.season > 0 ? `S${String(ep.season).padStart(2, '0')}` : '';
+        const epTag = `E${String(ep.number).padStart(2, '0')}`;
+        const labelShort = `${seTag}${epTag}`;
+
+        const directUrl = await resolveEpisodeDownloadTarget(job, ep);
+        if (!directUrl) {
+          missingLines.push(`${labelShort} (${ep.label}) - Could not resolve download link`);
+          continue;
+        }
+
+        const ctrl = new AbortController();
+        activeCtrl = ctrl;
+        const connectTimer = setTimeout(() => ctrl.abort(), 16_000);
+        let upstreamResp: globalThis.Response | null = null;
+        try {
+          const parsedHost = new URL(directUrl).hostname.toLowerCase();
+          const needsMbRef =
+            parsedHost === 'hakunaymatata.com' ||
+            parsedHost.endsWith('.hakunaymatata.com') ||
+            parsedHost === 'aoneroom.com' ||
+            parsedHost.endsWith('.aoneroom.com');
+          const reqHeaders: Record<string, string> = {
+            'User-Agent': MOVIEBOX_UA,
+            Accept: '*/*',
+          };
+          if (needsMbRef) reqHeaders.Referer = MOVIEBOX_PLAYER_REFERER;
+
+          const fetched = await fetchDirectMediaWithSafeRedirects(directUrl, {
+            method: 'GET',
+            headers: reqHeaders,
+            signal: ctrl.signal,
+          });
+          clearTimeout(connectTimer);
+          upstreamResp = fetched.response;
+          const rawCt = (upstreamResp.headers.get('content-type') || '').toLowerCase();
+          if (
+            !upstreamResp.ok ||
+            !upstreamResp.body ||
+            rawCt.includes('text/html') ||
+            rawCt.includes('application/json')
+          ) {
+            if (upstreamResp.body) void upstreamResp.body.cancel().catch(() => {});
+            missingLines.push(`${labelShort} (${ep.label}) - Server unavailable (HTTP ${upstreamResp.status})`);
+            continue;
+          }
+
+          ensureZipHeaders();
+          const ext = sanitizeZipEntryExt(fetched.finalUrl || directUrl, rawCt, 'mp4');
+          const cleanEpBase = sanitizeZipBaseName(
+            `${job.title} - ${labelShort}`,
+            `${job.title} - ${epTag}`
+          );
+          const entryName = makeUniqueName(cleanEpBase, ext);
+          const ok = await writeLocalEntry(entryName, upstreamResp);
+          if (!ok) return;
+        } catch {
+          clearTimeout(connectTimer);
+          if (upstreamResp?.body) void upstreamResp.body.cancel().catch(() => {});
+          missingLines.push(`${labelShort} (${ep.label}) - Network timeout or interrupted`);
+        } finally {
+          activeCtrl = null;
+        }
+      }
+
+      if (cdEntries.length === 0) {
+        if (!headersFlushed && !res.headersSent) {
+          res.status(502).json({
+            ok: false,
+            error: 'No episodes could be downloaded right now. Please try individual episodes or another server.',
+          });
+        } else if (!res.writableEnded && !res.destroyed) {
+          res.destroy(new Error('No episodes available for ZIP pack'));
+        }
+        return;
+      }
+
+      if (missingLines.length > 0) {
+        const note = Buffer.from(
+          [
+            `${job.title} — ZIP Pack Summary`,
+            `Included episodes: ${cdEntries.length}`,
+            `Skipped episodes: ${missingLines.length}`,
+            '',
+            ...missingLines,
+            '',
+          ].join('\r\n'),
+          'utf8'
+        );
+        if (!(await writeLocalEntry('MISSING_EPISODES.txt', null, note))) return;
+      }
+
+      // Central Directory
+      const cdStart = archiveOffset;
+      let anyZip64 = cdEntries.length >= 0xffff || cdStart >= 0xffffffffn;
+      for (const entry of cdEntries) {
+        const needSize64 = entry.size >= 0xffffffffn;
+        const needOffset64 = entry.offset >= 0xffffffffn;
+        const entryZip64 = entry.isZip64 || needSize64 || needOffset64;
+        if (entryZip64) anyZip64 = true;
+
+        const extraFields: Buffer[] = [];
+        if (needSize64) {
+          const b = Buffer.alloc(16);
+          b.writeBigUInt64LE(entry.size, 0);
+          b.writeBigUInt64LE(entry.size, 8);
+          extraFields.push(b);
+        }
+        if (needOffset64) {
+          const b = Buffer.alloc(8);
+          b.writeBigUInt64LE(entry.offset, 0);
+          extraFields.push(b);
+        }
+        let cdExtra = Buffer.alloc(0);
+        if (extraFields.length > 0) {
+          const body = Buffer.concat(extraFields);
+          const hdr = Buffer.alloc(4);
+          hdr.writeUInt16LE(0x0001, 0);
+          hdr.writeUInt16LE(body.length, 2);
+          cdExtra = Buffer.concat([hdr, body]);
+        }
+
+        const cdh = Buffer.alloc(46);
+        cdh.writeUInt32LE(0x02014b50, 0); // PK\x01\x02
+        cdh.writeUInt16LE(45, 4); // version made by
+        cdh.writeUInt16LE(entryZip64 ? 45 : 20, 6); // version needed
+        cdh.writeUInt16LE(0x0808, 8); // UTF-8 + data descriptor
+        cdh.writeUInt16LE(0, 10); // STORE
+        cdh.writeUInt16LE(0, 12); // mod time
+        cdh.writeUInt16LE(0x5a21, 14); // mod date
+        cdh.writeUInt32LE(entry.crc32, 16);
+        cdh.writeUInt32LE(needSize64 ? 0xffffffff : Number(entry.size), 20);
+        cdh.writeUInt32LE(needSize64 ? 0xffffffff : Number(entry.size), 24);
+        cdh.writeUInt16LE(entry.nameBuf.length, 28);
+        cdh.writeUInt16LE(cdExtra.length, 30);
+        cdh.writeUInt16LE(0, 32); // comment len
+        cdh.writeUInt16LE(0, 34); // disk number
+        cdh.writeUInt16LE(0, 36); // internal attrs
+        cdh.writeUInt32LE(0, 38); // external attrs
+        cdh.writeUInt32LE(needOffset64 ? 0xffffffff : Number(entry.offset), 42);
+
+        if (!(await writeZipChunk(res, cdh))) return;
+        if (!(await writeZipChunk(res, entry.nameBuf))) return;
+        if (cdExtra.length > 0 && !(await writeZipChunk(res, cdExtra))) return;
+        archiveOffset += BigInt(cdh.length + entry.nameBuf.length + cdExtra.length);
+      }
+
+      const cdSize = archiveOffset - cdStart;
+      if (cdSize >= 0xffffffffn) anyZip64 = true;
+
+      if (anyZip64) {
+        const z64eocdOffset = archiveOffset;
+        const z64eocd = Buffer.alloc(56);
+        z64eocd.writeUInt32LE(0x06064b50, 0);
+        z64eocd.writeBigUInt64LE(44n, 4);
+        z64eocd.writeUInt16LE(45, 12);
+        z64eocd.writeUInt16LE(45, 14);
+        z64eocd.writeUInt32LE(0, 16);
+        z64eocd.writeUInt32LE(0, 20);
+        z64eocd.writeBigUInt64LE(BigInt(cdEntries.length), 24);
+        z64eocd.writeBigUInt64LE(BigInt(cdEntries.length), 32);
+        z64eocd.writeBigUInt64LE(cdSize, 40);
+        z64eocd.writeBigUInt64LE(cdStart, 48);
+        if (!(await writeZipChunk(res, z64eocd))) return;
+
+        const z64loc = Buffer.alloc(20);
+        z64loc.writeUInt32LE(0x07064b50, 0);
+        z64loc.writeUInt32LE(0, 4);
+        z64loc.writeBigUInt64LE(z64eocdOffset, 8);
+        z64loc.writeUInt32LE(1, 16);
+        if (!(await writeZipChunk(res, z64loc))) return;
+      }
+
+      const eocd = Buffer.alloc(22);
+      eocd.writeUInt32LE(0x06054b50, 0);
+      eocd.writeUInt16LE(0, 4);
+      eocd.writeUInt16LE(0, 6);
+      eocd.writeUInt16LE(cdEntries.length >= 0xffff ? 0xffff : cdEntries.length, 8);
+      eocd.writeUInt16LE(cdEntries.length >= 0xffff ? 0xffff : cdEntries.length, 10);
+      eocd.writeUInt32LE(cdSize >= 0xffffffffn ? 0xffffffff : Number(cdSize), 12);
+      eocd.writeUInt32LE(cdStart >= 0xffffffffn ? 0xffffffff : Number(cdStart), 16);
+      eocd.writeUInt16LE(0, 20);
+      await writeZipChunk(res, eocd);
+      if (!res.writableEnded) res.end();
+    } catch {
+      if (!headersFlushed && !res.headersSent) {
+        res.status(502).json({ ok: false, error: 'Failed to stream ZIP pack.' });
+      } else if (!res.writableEnded && !res.destroyed) {
+        res.destroy(new Error('ZIP pack stream interrupted'));
+      }
+    }
+  };
+  app.get('/api/movie-api/download-pack-zip', handleDownloadPackZip);
+  app.head('/api/movie-api/download-pack-zip', handleDownloadPackZip);
 
   const handleMlbdStream = async (req: Request, res: Response) => {
     const keyParam = cleanStr(req.query.k, 1000);

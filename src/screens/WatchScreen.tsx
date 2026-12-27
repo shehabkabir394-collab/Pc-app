@@ -52,16 +52,22 @@ import { MovieApiService } from '../data/apiService';
 import {
   formatDurationMs,
   formatFileSize,
+  getDesktopDownloadManager,
   getNativeCapacitorHttp,
   isAdult,
   isCapacitorNativeApp,
   resolveApiUrl,
   sanitizeMediaUrl,
+  startDirectPcDownload,
   toUpstreamDirectUrl,
   unwrapEdgeDeliveryUrl,
 } from '../data/contentRules';
 import { useBackHandler } from '../data/backNavigation';
-import { buildDownloadServerHash, buildMirrorDownloadLinks } from '../data/downloadHelpers';
+import {
+  buildDownloadServerHash,
+  buildMirrorDownloadLinks,
+  prepareSeriesPackZip,
+} from '../data/downloadHelpers';
 import { buildDownloadId } from '../data/offlineDownloadManager';
 import { DEFAULT_SUBTITLE_STYLE, useAppStore } from '../data/store';
 import { findActiveSubtitleCues, parseSubtitleText } from '../data/subtitleParser';
@@ -123,18 +129,20 @@ function scoreWatchCandidate(src: StreamSource): number {
       : undefined;
   const slowNet = Boolean(conn?.saveData) || (typeof conn?.downlink === 'number' && conn.downlink < 6);
 
-  if (qVal === 720) {
-    score += 45;
-  } else if (qVal === 1080) {
-    if (sizeMb > 1300) score += slowNet ? 0 : 12;
-    else if (sizeMb > 0 && sizeMb <= 950) score += 40;
-    else score += 22;
-  } else if (qVal === 480) {
-    score += slowNet ? 38 : 28;
-  } else if (qVal === 360) {
-    score += 10;
+  if (qVal >= 2160) {
+    score += slowNet ? 15 : 54;
   } else if (qVal >= 1440) {
-    score += sizeMb > 1500 ? -5 : 15;
+    score += slowNet ? 20 : 56;
+  } else if (qVal >= 1080) {
+    if (hls) score += 65;
+    else if (slowNet && sizeMb > 1400) score += 32;
+    else score += 60;
+  } else if (qVal >= 720) {
+    score += 45;
+  } else if (qVal >= 480) {
+    score += slowNet ? 36 : 20;
+  } else if (qVal >= 360) {
+    score += 5;
   }
   return score;
 }
@@ -775,6 +783,7 @@ export function WatchScreen({
   }, [detail, streamData.downloads, streamData.sources, selectedEpisode, path, activeEpisodeIndex]);
 
   const [selectedOfflineIdx, setSelectedOfflineIdx] = useState(0);
+  const [isPreparingZip, setIsPreparingZip] = useState(false);
 
   const packDownloadLinks = useMemo(() => {
     if (!detail?.packDownloads || detail.packDownloads.length === 0) return [];
@@ -783,8 +792,56 @@ export function WatchScreen({
       title: detail.title,
       path: detail.path || path,
       episode: null,
+      isPack: true,
     });
   }, [detail, path]);
+
+  const handleDownloadAllAsZip = async () => {
+    const targetEpisodes = seasonEpisodes.length > 1 ? seasonEpisodes : detail?.episodes || [];
+    if (!detail || targetEpisodes.length <= 1 || isPreparingZip) return;
+    setIsPreparingZip(true);
+    try {
+      const seasonForZip = seasons.length > 1 ? selectedSeason : 0;
+      const res = await prepareSeriesPackZip({
+        title: detail.title,
+        path: detail.path || path,
+        season: seasonForZip,
+        quality: mirrorDownloadLinks[0]?.quality || 'HD',
+        episodes: targetEpisodes,
+      });
+      if (!res.ok || !res.zipUrl) {
+        onShowToast(res.error || 'Could not prepare ZIP pack.');
+        return;
+      }
+      const resolvedZipUrl = resolveApiUrl(res.zipUrl);
+      const zipFilename = res.filename || `${detail.title} - Complete Pack.zip`;
+      if (getDesktopDownloadManager()) {
+        const dmRes = await startDirectPcDownload({
+          url: resolvedZipUrl,
+          filename: zipFilename,
+          title: `${detail.title} (All ${res.episodeCount || targetEpisodes.length} Episodes ZIP)`,
+          poster: displayPoster,
+          quality: mirrorDownloadLinks[0]?.quality || 'ZIP',
+        });
+        onShowToast(
+          dmRes.ok
+            ? `Added Complete Pack ZIP (${res.episodeCount || targetEpisodes.length} episodes) to PC Download Manager`
+            : dmRes.error || 'Could not start ZIP download'
+        );
+      } else {
+        const a = document.createElement('a');
+        a.href = resolvedZipUrl;
+        a.download = zipFilename;
+        a.rel = 'noopener noreferrer';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        onShowToast(`Downloading ${res.episodeCount || targetEpisodes.length} episodes as ZIP…`);
+      }
+    } finally {
+      setIsPreparingZip(false);
+    }
+  };
 
   const offlineOptions = useMemo(() => {
     const seen = new Set<string>();
@@ -1556,7 +1613,7 @@ export function WatchScreen({
             )}
 
             {/* Complete Series / ZIP Pack Downloads */}
-            {packDownloadLinks.length > 0 && (
+            {(packDownloadLinks.length > 0 || seasonEpisodes.length > 1 || (detail?.episodes?.length ?? 0) > 1) && (
               <section className="p-4 rounded-2xl bg-cv-surface border border-cv-emerald/30 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
@@ -1566,10 +1623,38 @@ export function WatchScreen({
                     </h2>
                   </div>
                   <span className="font-mono text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-cv-emerald/15 border border-cv-emerald/35 text-cv-emerald">
-                    All Episodes
+                    {seasonEpisodes.length > 1 ? `${seasonEpisodes.length} Episodes` : 'All Episodes'}
                   </span>
                 </div>
                 <div className="space-y-2">
+                  {(seasonEpisodes.length > 1 || (detail?.episodes?.length ?? 0) > 1) && (
+                    <button
+                      type="button"
+                      disabled={isPreparingZip}
+                      onClick={handleDownloadAllAsZip}
+                      className="w-full text-left group flex items-center justify-between gap-3 px-3.5 py-3 rounded-xl bg-gradient-to-r from-[#0F2C24] to-[#121D2B] border border-cv-emerald/60 hover:border-cv-emerald transition-colors cursor-pointer disabled:opacity-60"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="font-display font-bold text-[13px] text-white truncate">
+                          {isPreparingZip
+                            ? 'Preparing Complete Pack (.ZIP)…'
+                            : seasons.length > 1
+                              ? `Download Season ${selectedSeason} Pack (.ZIP)`
+                              : 'Download All Episodes Pack (.ZIP)'}
+                        </p>
+                        <p className="text-[11px] text-cv-emerald/90 truncate mt-0.5">
+                          Bundles all {seasonEpisodes.length > 1 ? seasonEpisodes.length : detail.episodes.length} episodes into one real .ZIP archive
+                        </p>
+                      </div>
+                      <span className="w-8 h-8 rounded-lg bg-cv-emerald/20 group-hover:bg-cv-emerald/35 border border-cv-emerald/40 flex items-center justify-center text-cv-emerald shrink-0 transition-colors">
+                        {isPreparingZip ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Download className="w-4 h-4" />
+                        )}
+                      </span>
+                    </button>
+                  )}
                   {packDownloadLinks.map((link) => {
                     const isMlbdMirror = link.url.includes('/api/mlbd/go');
                     const mlbdToken = (() => {
@@ -1580,7 +1665,9 @@ export function WatchScreen({
                         return '';
                       }
                     })();
-                    const packFileName = `${detail.title} - Complete Pack - ${link.quality}`;
+                    const packFileName = /\.(zip|rar|7z|mkv|mp4|webm|mov)$/i.test(link.filename)
+                      ? link.filename
+                      : `${detail.title} - Complete Pack - ${link.quality}.zip`;
                     const useCloudDownloader = Boolean(onOpenDownloadServer && isMlbdMirror);
                     const cloudHref = useCloudDownloader
                       ? buildDownloadServerHash({

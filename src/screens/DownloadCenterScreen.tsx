@@ -20,7 +20,11 @@ import {
   resolveApiUrl,
   startDirectPcDownload,
 } from '../data/contentRules';
-import { buildDownloadServerHash, buildMirrorDownloadLinks } from '../data/downloadHelpers';
+import {
+  buildDownloadServerHash,
+  buildMirrorDownloadLinks,
+  prepareSeriesPackZip,
+} from '../data/downloadHelpers';
 import { buildDownloadId } from '../data/offlineDownloadManager';
 import { useAppStore } from '../data/store';
 import { GeneratedPosterFallback } from '../components/MovieComponents';
@@ -94,6 +98,7 @@ export function DownloadCenterScreen({
     ];
   });
   const [isLoadingMirrors, setIsLoadingMirrors] = useState(false);
+  const [isPreparingZip, setIsPreparingZip] = useState(false);
 
   // Load title details (instant if cached)
   useEffect(() => {
@@ -227,8 +232,60 @@ export function DownloadCenterScreen({
       title: detail.title,
       path: detail.path || path,
       episode: null,
+      isPack: true,
     });
   }, [detail, path]);
+
+  const packTargetEpisodes = useMemo(
+    () => (seasonEpisodes.length > 1 ? seasonEpisodes.map((x) => x.ep) : episodes),
+    [seasonEpisodes, episodes]
+  );
+
+  const handleDownloadAllAsZip = async () => {
+    if (!detail || packTargetEpisodes.length <= 1 || isPreparingZip) return;
+    setIsPreparingZip(true);
+    try {
+      const seasonForZip = seasons.length > 1 ? selectedSeason : 0;
+      const res = await prepareSeriesPackZip({
+        title: displayTitle,
+        path: detail.path || path,
+        season: seasonForZip,
+        quality: mirrorLinks[0]?.quality || 'HD',
+        episodes: packTargetEpisodes,
+      });
+      if (!res.ok || !res.zipUrl) {
+        onShowToast(res.error || 'Could not prepare ZIP pack.');
+        return;
+      }
+      const resolvedZipUrl = resolveApiUrl(res.zipUrl);
+      const zipFilename = res.filename || `${displayTitle} - Complete Pack.zip`;
+      if (hasDesktopDm) {
+        const dmRes = await startDirectPcDownload({
+          url: resolvedZipUrl,
+          filename: zipFilename,
+          title: `${displayTitle} (All ${res.episodeCount || packTargetEpisodes.length} Episodes ZIP)`,
+          poster: displayPoster,
+          quality: mirrorLinks[0]?.quality || 'ZIP',
+        });
+        onShowToast(
+          dmRes.ok
+            ? `Added Complete Pack ZIP (${res.episodeCount || packTargetEpisodes.length} episodes) to PC Download Manager`
+            : dmRes.error || 'Could not start ZIP download'
+        );
+      } else {
+        const a = document.createElement('a');
+        a.href = resolvedZipUrl;
+        a.download = zipFilename;
+        a.rel = 'noopener noreferrer';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        onShowToast(`Downloading ${res.episodeCount || packTargetEpisodes.length} episodes as ZIP…`);
+      }
+    } finally {
+      setIsPreparingZip(false);
+    }
+  };
 
   const activeEpTitle = activeEpisode
     ? activeEpisode.seasonNumber > 0
@@ -567,7 +624,7 @@ export function DownloadCenterScreen({
           )}
 
           {/* FULL DRAMA / ZIP PACK */}
-          {packLinks.length > 0 && (
+          {(packLinks.length > 0 || packTargetEpisodes.length > 1) && (
             <div className="space-y-2.5 pt-2 border-t border-cv-glass-border">
               <div className="flex items-center justify-center gap-1.5">
                 <Archive className="w-4 h-4 text-cv-emerald" />
@@ -576,6 +633,34 @@ export function DownloadCenterScreen({
                 </h2>
               </div>
               <div className="space-y-2">
+                {packTargetEpisodes.length > 1 && (
+                  <button
+                    type="button"
+                    disabled={isPreparingZip}
+                    onClick={handleDownloadAllAsZip}
+                    className="w-full text-left group flex items-center justify-between gap-3 px-4 py-3.5 rounded-2xl bg-gradient-to-r from-[#0F2C24] to-[#121D2B] border border-cv-emerald/60 hover:border-cv-emerald transition-all cursor-pointer disabled:opacity-60"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="font-display font-bold text-sm text-white truncate">
+                        {isPreparingZip
+                          ? 'Preparing Complete Pack (.ZIP)…'
+                          : seasons.length > 1
+                            ? `Download Season ${selectedSeason} Pack (.ZIP)`
+                            : 'Download All Episodes Pack (.ZIP)'}
+                      </p>
+                      <p className="text-xs text-cv-emerald/90 truncate mt-0.5">
+                        Bundles all {packTargetEpisodes.length} episodes into one real .ZIP archive
+                      </p>
+                    </div>
+                    <span className="w-9 h-9 rounded-xl bg-cv-emerald/20 group-hover:bg-cv-emerald/35 border border-cv-emerald/40 flex items-center justify-center text-cv-emerald shrink-0 transition-colors">
+                      {isPreparingZip ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Download className="w-4 h-4" />
+                      )}
+                    </span>
+                  </button>
+                )}
                 {packLinks.map((link) => {
                   const isMlbdMirror = link.url.includes('/api/mlbd/go');
                   const mlbdToken = (() => {
@@ -586,7 +671,9 @@ export function DownloadCenterScreen({
                       return '';
                     }
                   })();
-                  const packFileName = `${displayTitle} - Complete Pack - ${link.quality}`;
+                  const packFileName = /\.(zip|rar|7z|mkv|mp4|webm|mov)$/i.test(link.filename)
+                    ? link.filename
+                    : `${displayTitle} - Complete Pack - ${link.quality}.zip`;
                   const useCloudDownloader = Boolean(onOpenDownloadServer && isMlbdMirror);
                   const cloudHref = useCloudDownloader
                     ? buildDownloadServerHash({

@@ -432,35 +432,41 @@ async function parseAndEnrichDetail(
       .trim();
     const quality = parts[0] || 'HD';
     const size = parts[1] || '';
-    let isPackButton = Boolean(owner?.isBatch);
-    let packLabel = owner?.episodeLabel || '';
-    if (!owner) {
-      const beforeChunk = html
-        .slice(Math.max(0, btnIdx - 3500), btnIdx)
-        .replace(/<script[\s\S]*?<\/script>/gi, '');
-      const headings = [...beforeChunk.matchAll(/<h[2-4][^>]*>([\s\S]*?)<\/h[2-4]>/gi)];
-      const nearestHeading = headings
-        .slice(-2)
-        .map((h) => decodeHtml(h[1]).trim())
-        .filter(Boolean)
-        .join(' ');
-      if (
-        /\b(?:complete\s*series|complete\s*season|full\s*season|season\s*pack|zip\s*file|zip\s*pack|combined|all\s*episodes?|batch|zip)\b/i.test(
-          `${cleanLabel} ${nearestHeading}`
-        )
-      ) {
-        isPackButton = true;
-        packLabel = /complete\s*series/i.test(nearestHeading)
-          ? 'Complete Series ZIP'
-          : /combined/i.test(cleanLabel)
-            ? 'Combined Pack'
-            : /full\s*season|complete\s*season/i.test(nearestHeading)
-              ? 'Full Season ZIP'
-              : 'Season Pack / ZIP';
-      }
-    }
+
+    const PACK_RE =
+      /\b(?:complete\s*series|complete\s*season|full\s*season|season\s*pack|zip\s*file|zip\s*pack|combined|all\s*episodes?|batch|zip)\b/i;
+    const SINGLE_EP_RE = /\b(?:episode|ep|e)\s*0*\d{1,4}\b/i;
+    const ownerBoundary = owner ? owner.index : 0;
+    const rawBefore = html.slice(Math.max(ownerBoundary, btnIdx - 800), btnIdx);
+    const afterLastAnchor = rawBefore.split(/<\/a>/i).pop() || '';
+    const immediateChunk = afterLastAnchor.replace(/<script[\s\S]*?<\/script>/gi, '');
+    const immediateHeadings = [...immediateChunk.matchAll(/<h[2-4][^>]*>([\s\S]*?)<\/h[2-4]>/gi)];
+    const immediateHeading =
+      immediateHeadings.length > 0
+        ? decodeHtml(immediateHeadings[immediateHeadings.length - 1][1]).trim()
+        : '';
+
+    const labelSaysPack = PACK_RE.test(cleanLabel);
+    const labelSaysSingleEp =
+      SINGLE_EP_RE.test(cleanLabel) && !/\b(?:zip|batch|pack|combined|episodes?\s*\d+\s*[-–to]+\s*\d+)\b/i.test(cleanLabel);
+    const headingSaysPack = !labelSaysSingleEp && immediateHeading !== '' && PACK_RE.test(immediateHeading);
+
+    const isPackButton = labelSaysPack || headingSaysPack || Boolean(owner?.isBatch && !labelSaysSingleEp);
+    const packLabel = isPackButton
+      ? /complete\s*series/i.test(`${cleanLabel} ${immediateHeading}`)
+        ? 'Complete Series ZIP'
+        : /combined/i.test(`${cleanLabel} ${immediateHeading}`)
+          ? 'Combined Pack'
+          : /full\s*season|complete\s*season/i.test(`${cleanLabel} ${immediateHeading}`)
+            ? 'Full Season ZIP'
+            : owner?.isBatch && owner.episodeLabel
+              ? owner.episodeLabel
+              : 'Season Pack / ZIP'
+      : '';
+
+    const effectiveOwner = isPackButton ? null : owner;
     const normHref = fullUrl.replace(/\/+$/, '');
-    const sigKey = `${owner?.season ?? ''}|${owner?.episode ?? ''}|${isPackButton ? 'b' : 's'}|${quality.toLowerCase()}|${size.toLowerCase()}`;
+    const sigKey = `${effectiveOwner?.season ?? ''}|${effectiveOwner?.episode ?? ''}|${isPackButton ? 'b' : 's'}|${quality.toLowerCase()}|${size.toLowerCase()}`;
     if (seenDlUrls.has(normHref) || (size && seenDlKeys.has(sigKey))) continue;
     seenDlUrls.add(normHref);
     if (size) seenDlKeys.add(sigKey);
@@ -470,19 +476,19 @@ async function parseAndEnrichDetail(
       url: fullUrl,
       quality,
       size,
-      ...(owner
+      ...(isPackButton
         ? {
-            episode: owner.episode,
-            season: owner.season,
-            episodeLabel: owner.episodeLabel || undefined,
-            isBatch: owner.isBatch || undefined,
+            episode: null,
+            season: null,
+            episodeLabel: packLabel || 'Complete Pack / ZIP',
+            isBatch: true,
           }
-        : isPackButton
+        : effectiveOwner
           ? {
-              episode: null,
-              season: null,
-              episodeLabel: packLabel || 'Complete Pack / ZIP',
-              isBatch: true,
+              episode: effectiveOwner.episode,
+              season: effectiveOwner.season,
+              episodeLabel: effectiveOwner.episodeLabel || undefined,
+              isBatch: undefined,
             }
           : {}),
     });

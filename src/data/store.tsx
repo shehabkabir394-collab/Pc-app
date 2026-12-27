@@ -688,6 +688,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
               let canResumeRange = true;
               let lastEmit = 0;
               let retries = 0;
+              let lastMime = 'video/mp4';
               const maxRetries = 6;
               const stallMs = 45_000;
 
@@ -717,10 +718,24 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
                     const tot = Number(crMatch[3]);
                     if (Number.isFinite(tot) && tot > 0) expectedTotal = tot;
                   }
+                  const rct = (resp.headers.get('content-type') || '').toLowerCase().split(';')[0].trim();
+                  if (rct.startsWith('video/')) lastMime = rct;
                 } else {
                   const ct = (resp.headers.get('content-type') || '').toLowerCase();
                   if (ct.includes('text/html') || ct.includes('application/json') || ct.includes('mpegurl')) {
                     throw new Error('Server returned non-video response');
+                  }
+                  const baseCt = ct.split(';')[0].trim();
+                  if (baseCt.startsWith('video/')) {
+                    lastMime = baseCt;
+                  } else if (/\.mkv(?:$|\?)/i.test(candidateUrl)) {
+                    lastMime = 'video/x-matroska';
+                  } else if (/\.webm(?:$|\?)/i.test(candidateUrl)) {
+                    lastMime = 'video/webm';
+                  } else if (/\.mov(?:$|\?)/i.test(candidateUrl)) {
+                    lastMime = 'video/quicktime';
+                  } else if (/\.avi(?:$|\?)/i.test(candidateUrl)) {
+                    lastMime = 'video/x-msvideo';
                   }
                   const cr = resp.headers.get('content-range') || '';
                   const crMatch = cr.match(/bytes\s+\d+-\d+\/(\d+)/i);
@@ -801,7 +816,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
                 throw new Error('Download ended early before full file was received');
               }
 
-              const blob = new Blob(chunks, { type: 'video/mp4' });
+              const blob = new Blob(chunks, { type: lastMime });
               const stored = await saveOfflineBlob(args.id, blob);
               if (!stored) {
                 patchDownload(args.id, {

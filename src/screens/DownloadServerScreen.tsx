@@ -163,11 +163,19 @@ export function DownloadServerScreen({
   );
 
   const downloadFilename = useMemo(() => {
-    const base = (resolvedName || filename || title || 'MovieStreamBD-Video')
+    const rawBase = (resolvedName || filename || title || 'MovieStreamBD-Video')
       .replace(/movielink\s*bd(?:\.[a-z]{2,10})?\s*[-–:|]?\s*/gi, '')
       .trim();
-    return /^moviestream\s*bd/i.test(base) ? base : `MovieStreamBD - ${base}`;
-  }, [resolvedName, filename, title]);
+    const branded = /^moviestream\s*bd/i.test(rawBase) ? rawBase : `MovieStreamBD - ${rawBase}`;
+    if (/\.(zip|rar|7z|mkv|webm|mov|avi|m4v|mp4)$/i.test(branded)) return branded;
+    const extHint = (activeServer?.ext || resolvedFormat || '').toLowerCase().replace(/^\./, '');
+    const ext = /^(zip|rar|7z|mkv|webm|mov|avi|m4v|mp4)$/.test(extHint)
+      ? extHint
+      : /complete\s*pack/i.test(`${title} ${filename}`)
+        ? 'zip'
+        : 'mp4';
+    return `${branded}.${ext}`;
+  }, [resolvedName, filename, title, activeServer?.ext, resolvedFormat]);
 
   const fullDownloadUrl = useMemo(() => {
     if (!activeServer) return '';
@@ -195,8 +203,10 @@ export function DownloadServerScreen({
     () =>
       /^(ZIP|RAR|7Z)$/i.test(resolvedFormat) ||
       /\.(zip|rar|7z)(?:$|\?)/i.test(downloadFilename) ||
-      /\.(zip|rar|7z)$/i.test(activeServer?.ext || ''),
-    [resolvedFormat, downloadFilename, activeServer?.ext]
+      /\.(zip|rar|7z)$/i.test(activeServer?.ext || '') ||
+      /^(zip|rar|7z)$/i.test(activeServer?.ext || '') ||
+      (/complete\s*pack/i.test(`${title} ${filename}`) && !/\.(mp4|mkv|webm|mov)$/i.test(downloadFilename)),
+    [resolvedFormat, downloadFilename, activeServer?.ext, title, filename]
   );
 
   const offlineId = useMemo(
